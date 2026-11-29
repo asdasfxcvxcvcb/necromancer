@@ -237,6 +237,20 @@ Directs_t CAimbotProjectileSim::GetDirects()
 
 				if (bBow)
 				{
+					float flBodyDamage = 50.f;
+					if (m_tInfo.m_pLocal->IsCritBoosted())
+						flBodyDamage *= 3.f;
+					else if (m_tInfo.m_pLocal->IsMiniCritBoosted())
+						flBodyDamage *= 1.35f;
+					if (flBodyDamage >= tTarget.m_pEntity->As<C_TFPlayer>()->m_iHealth())
+					{
+						const Vec3 vBody = Vec3(0.f, 0.f, (vMaxs.z - vMins.z) * 0.5f);
+						mDirects[iPriority] = { vBody, iFlags, false };
+						m_vArrowPreferred = vBody;
+						m_bArrowPreferredValid = true;
+						break;
+					}
+
 					const auto pHDR = I::ModelInfoClient->GetStudiomodel(tTarget.m_pEntity->GetModel());
 					const auto pSet = pHDR ? pHDR->pHitboxSet(tTarget.m_pEntity->As<C_BaseAnimating>()->m_nHitboxSet()) : nullptr;
 					if (!pSet || HITBOX_HEAD >= pSet->numhitboxes)
@@ -906,12 +920,111 @@ static Vec3 ArrowInverseTransform(const Vec3& v, const matrix3x4_t& m)
 		vDelta.Dot(Vec3(m[0][2], m[1][2], m[2][2])));
 }
 
+static constexpr int ArrowHeadFallbackKey = 2000;
+
+struct ArrowCand_t
+{
+	Vec3 m_vOffset = {};
+	bool m_bClean = false;
+	float m_flScore = 0.f;
+	int m_iRank = 0;
+};
+
+static bool ArrowRayCleanForHead(C_TFPlayer* pVictim, matrix3x4_t* aBones, const Vec3& vStart, const Vec3& vEnd)
+{
+	if (!pVictim || !pVictim->GetModel())
+		return false;
+
+	const auto pHDR = I::ModelInfoClient->GetStudiomodel(pVictim->GetModel());
+	if (!pHDR)
+		return false;
+	const auto pSet = pHDR->pHitboxSet(pVictim->m_nHitboxSet());
+	if (!pSet || !pSet->numhitboxes)
+		return false;
+
+	const Vec3 vRay = vEnd - vStart;
+	const float flLen = vRay.Length();
+	if (flLen < 1e-6f)
+		return false;
+
+	int nBest = -1;
+	float flBest = flLen;
+	for (int i = 0; i < pSet->numhitboxes; i++)
+	{
+		const auto pBox = pSet->pHitbox(i);
+		if (!pBox || pBox->bone < 0 || pBox->bone >= 128)
+			continue;
+		const Vec3 vLocalStart = ArrowInverseTransform(vStart, aBones[pBox->bone]);
+		const Vec3 vLocalEnd = ArrowInverseTransform(vEnd, aBones[pBox->bone]);
+		Vec3 vLocalDir = vLocalEnd - vLocalStart;
+		const float flLocalLen = vLocalDir.Length();
+		if (flLocalLen < 1e-8f)
+			continue;
+		vLocalDir /= flLocalLen;
+
+		const float flEntry = ArrowRayBoxEntry(vLocalStart, vLocalDir, flLocalLen, pBox->bbmin, pBox->bbmax);
+		if (flEntry < 0.f || flEntry >= flBest)
+			continue;
+		flBest = flEntry;
+		nBest = i;
+	}
+
+	return nBest >= 0 && pSet->pHitbox(nBest)->group == HITGROUP_HEAD;
+}
+
+static void FinishArrowHeadCandidates(Directs_t& mDirects, int iPriority, int iFlags, std::vector<ArrowCand_t>& vCands, Vec3& vPreferredOut, bool& bPreferredValidOut)
+{
+	std::sort(vCands.begin(), vCands.end(), [](const ArrowCand_t& a, const ArrowCand_t& b)
+		{
+			if (a.m_bClean != b.m_bClean)
+				return a.m_bClean;
+			const int iBucketA = int(a.m_flScore * (1.f / 9.f));
+			const int iBucketB = int(b.m_flScore * (1.f / 9.f));
+			if (iBucketA != iBucketB)
+				return iBucketA < iBucketB;
+			return a.m_iRank < b.m_iRank;
+		});
+
+	int iClean = 0;
+	int iBlocked = 0;
+	for (auto& tCand : vCands)
+	{
+		if (tCand.m_bClean && iPriority + 100 * iClean < ArrowHeadFallbackKey)
+		{
+			mDirects[iPriority + 100 * iClean] = { tCand.m_vOffset, iFlags, true };
+			iClean++;
+		}
+		else
+		{
+			mDirects[ArrowHeadFallbackKey + 50 * iBlocked] = { tCand.m_vOffset, iFlags, true };
+			iBlocked++;
+		}
+	}
+
+	vPreferredOut = {};
+	bPreferredValidOut = false;
+	for (auto& tCand : vCands)
+	{
+		if (tCand.m_bClean)
+		{
+			vPreferredOut = tCand.m_vOffset;
+			bPreferredValidOut = true;
+			break;
+		}
+	}
+	if (!bPreferredValidOut && !vCands.empty())
+	{
+		vPreferredOut = vCands.front().m_vOffset;
+		bPreferredValidOut = true;
+	}
+}
+
 static void AddArrowHeadPoints(Directs_t& mDirects, int iPriority, int iFlags, C_TFPlayer* pVictim, matrix3x4_t* aBones, int nHeadBone, const Vec3& vCenter, const Vec3& vMins, const Vec3& vMaxs, const Vec3& vEye, Vec3& vPreferredOut, bool& bPreferredValidOut)
 {
 	const Vec3 vOrigin = pVictim->m_vecOrigin();
 	const Vec3 vEntityMins = pVictim->m_vecMins();
 	const Vec3 vEntityMaxs = pVictim->m_vecMaxs();
-	Vec3 vSimple = vCenter - vOrigin;
+	Vec3 vSeed = vCenter - vOrigin;
 	float flLow = 0.f;
 	const Vec3 vDelta = vOrigin + pVictim->m_vecViewOffset() - vEye;
 	if (vDelta.z > 0.f)
@@ -920,11 +1033,28 @@ static void AddArrowHeadPoints(Directs_t& mDirects, int iPriority, int iFlags, C
 		flLow = flXY ? Math::RemapVal(vDelta.z / flXY, 0.f, 0.5f, 0.f, 1.f) : 1.f;
 	}
 	const float flLerp = (70.f + 30.f * flLow) / 100.f;
-	vSimple.z += (vEntityMaxs.z - vSimple.z) * flLerp;
-	vSimple.x = std::clamp(vSimple.x, vEntityMins.x + 5.f, vEntityMaxs.x - 5.f);
-	vSimple.y = std::clamp(vSimple.y, vEntityMins.y + 5.f, vEntityMaxs.y - 5.f);
-	vSimple.z = std::clamp(vSimple.z, vEntityMins.z + 5.f, vEntityMaxs.z - 5.f);
-	mDirects[iPriority] = { vSimple, iFlags, true };
+	vSeed.z += (vEntityMaxs.z - vSeed.z) * flLerp;
+	vSeed.x = std::clamp(vSeed.x, vEntityMins.x + 5.f, vEntityMaxs.x - 5.f);
+	vSeed.y = std::clamp(vSeed.y, vEntityMins.y + 5.f, vEntityMaxs.y - 5.f);
+	vSeed.z = std::clamp(vSeed.z, vEntityMins.z + 5.f, vEntityMaxs.z - 5.f);
+
+	std::vector<ArrowCand_t> vCands;
+	auto PushCand = [&](const Vec3& vOffset, int iRank)
+	{
+		vCands.push_back({ vOffset, ArrowRayCleanForHead(pVictim, aBones, vEye, vOrigin + vOffset), vOffset.DistToSqr(vSeed), iRank });
+	};
+	auto PushUnique = [&](const Vec3& vOffset, int iRank, float flDupDist) -> bool
+	{
+		for (const auto& tCand : vCands)
+		{
+			if (tCand.m_vOffset.DistToSqr(vOffset) < flDupDist)
+				return false;
+		}
+		PushCand(vOffset, iRank);
+		return true;
+	};
+
+	PushCand(vSeed, 0);
 
 	Vec3 vForward = vCenter - vEye;
 	const bool bViewBasis = vForward.LengthSqr() >= 1e-6f;
@@ -982,58 +1112,51 @@ static void AddArrowHeadPoints(Directs_t& mDirects, int iPriority, int iFlags, C
 	{
 		const float flMidX = (flMinX + flMaxX) * 0.5f;
 		const float flMidY = (flMinY + flMaxY) * 0.5f;
-		const float aViewR[5] = { flMidX, flMidX, flMidX, flMidX + flWidth * 0.35f, flMidX - flWidth * 0.35f };
-		const float aViewU[5] = { flMinY + flHeight * 0.78f, flMidY, flMinY + flHeight * 0.85f, flMidY, flMidY };
-
-		ClampedViewPoint(aViewR[0], aViewU[0], vPreferredOut);
-		bPreferredValidOut = true;
-		mDirects[iPriority + 100] = { vPreferredOut, iFlags, true };
-
-		std::vector<Vec3> vAdded = { vPreferredOut };
-		for (int n = 1; n < 5; n++)
+		const float aViewR[4] = { flMidX, flMidX, flMidX + flWidth * 0.35f, flMidX - flWidth * 0.35f };
+		const float aViewU[4] = { flMidY, flMinY + flHeight * 0.85f, flMidY, flMidY };
+		for (int n = 0; n < 4; n++)
 		{
 			Vec3 vOffset;
 			ClampedViewPoint(aViewR[n], aViewU[n], vOffset);
-			bool bDup = false;
-			for (const auto& vExisting : vAdded)
-			{
-				if (vExisting.DistToSqr(vOffset) < 0.25f)
-				{
-					bDup = true;
-					break;
-				}
-			}
-			if (bDup)
+			PushUnique(vOffset, 1 + n, 0.25f);
+		}
+
+		for (int c = 0; c < 8; c++)
+		{
+			const Vec3 vLocal(c & 1 ? vMins.x : vMaxs.x, c & 2 ? vMins.y : vMaxs.y, c & 4 ? vMins.z : vMaxs.z);
+			Vec3 vWorld;
+			Math::VectorTransform(vLocal, aBones[nHeadBone], vWorld);
+			const Vec3 vBoxDelta = vWorld - vCenter;
+			if (vBoxDelta.Dot(vForward) > 0.f)
 				continue;
-			mDirects[iPriority + 100 * (n + 1)] = { vOffset, iFlags, true };
-			vAdded.push_back(vOffset);
+			Vec3 vOffset;
+			ClampedViewPoint(vBoxDelta.Dot(vRight) * 0.75f, vBoxDelta.Dot(vUp) * 0.75f, vOffset);
+			PushUnique(vOffset, 10 + c, 0.25f);
 		}
 	}
 	else
 	{
 		const Vec3 vLocalCenter = (vMins + vMaxs) * 0.5f;
 		const Vec3 vHalfExtent = (vMaxs - vMins) * 0.5f;
-		const Vec3 aLocalPoints[5] = {
-			{ vLocalCenter.x, vLocalCenter.y, vMins.z + (vMaxs.z - vMins.z) * 0.78f },
+		const Vec3 aLocalPoints[4] = {
 			{ vLocalCenter.x, vLocalCenter.y, vMins.z + (vMaxs.z - vMins.z) * 0.50f },
 			{ vLocalCenter.x, vLocalCenter.y, vMins.z + (vMaxs.z - vMins.z) * 0.85f },
 			{ vLocalCenter.x + vHalfExtent.x * 0.4f, vLocalCenter.y, vMins.z + (vMaxs.z - vMins.z) * 0.78f },
 			{ vLocalCenter.x - vHalfExtent.x * 0.4f, vLocalCenter.y, vMins.z + (vMaxs.z - vMins.z) * 0.78f }
 		};
-		Vec3 vPreferredWorld;
-		Math::VectorTransform(aLocalPoints[0], aBones[nHeadBone], vPreferredWorld);
-		vPreferredOut = vPreferredWorld - vOrigin;
-		bPreferredValidOut = true;
-		for (int n = 0; n < 5; n++)
+		for (int n = 0; n < 4; n++)
 		{
 			Vec3 vWorld;
 			Math::VectorTransform(aLocalPoints[n], aBones[nHeadBone], vWorld);
-			mDirects[iPriority + 100 * (n + 1)] = { vWorld - vOrigin, iFlags, true };
+			PushUnique(vWorld - vOrigin, 1 + n, 0.25f);
 		}
 	}
 
 	if (!bViewBasis || flWidth < 0.1f || flHeight < 0.1f)
+	{
+		FinishArrowHeadCandidates(mDirects, iPriority, iFlags, vCands, vPreferredOut, bPreferredValidOut);
 		return;
+	}
 
 	const float flMidX = (flMinX + flMaxX) * 0.5f;
 	const float flMidY = (flMinY + flMaxY) * 0.5f;
@@ -1083,9 +1206,11 @@ static void AddArrowHeadPoints(Directs_t& mDirects, int iPriority, int iFlags, C
 	{
 		if (iAround >= 8)
 			break;
-		mDirects[iPriority + 100 * (6 + iAround)] = { vRel, iFlags, true };
-		iAround++;
+		if (PushUnique(vRel, 20 + iAround, 1.f))
+			iAround++;
 	}
+
+	FinishArrowHeadCandidates(mDirects, iPriority, iFlags, vCands, vPreferredOut, bPreferredValidOut);
 }
 
 static int ArrowTouchResolveGroup(C_TFPlayer* pVictim, matrix3x4_t* aBones, const Vec3& vBoneDelta, const Vec3& vTouchOrigin, const Vec3& vVelocity, float flRemainingFraction, int* pOutStep = nullptr, int* pOutBox = nullptr, float* pOutHeadDist = nullptr, float* pOutWinDist = nullptr, float* pOutMargin = nullptr, int* pOutRunnerBox = nullptr)
@@ -1566,8 +1691,16 @@ bool CAimbotProjectileSim::HandleDirect(DirectHistory_t& mDirectHistory)
 				tHistory.m_iPriority = COORD_EXTENT - tHistory.m_vPoint.z;
 		}
 	}
-	std::sort(vDirectHistory.begin(), vDirectHistory.end(), [](const Direct_t& a, const Direct_t& b)
+	const bool bArrowDemoteFirst = m_bArrowFallbackStage;
+	std::sort(vDirectHistory.begin(), vDirectHistory.end(), [bArrowDemoteFirst](const Direct_t& a, const Direct_t& b)
 		{
+			if (bArrowDemoteFirst)
+			{
+				const bool bADemoted = a.m_iPriority >= ArrowHeadFallbackKey;
+				const bool bBDemoted = b.m_iPriority >= ArrowHeadFallbackKey;
+				if (bADemoted != bBDemoted)
+					return bADemoted;
+			}
 			return a.m_iPriority < b.m_iPriority;
 		});
 	m_flTimeTo = vDirectHistory.front().m_flTime + m_tInfo.m_flLatency;
@@ -1598,8 +1731,8 @@ bool CAimbotProjectileSim::HandleDirect(DirectHistory_t& mDirectHistory)
 			const float flMargin = std::max(m_flLastHitMargin, 0.f);
 			const Vec3 vCandOffset = tHistory.m_vPoint - tHistory.m_vOrigin;
 			const float flScoreDist = m_bArrowPreferredValid ? vCandOffset.DistToSqr(m_vArrowPreferred) : 0.f;
-			const bool bPosBetter = m_bArrowPreferredValid && flScoreDist < flBestScore - 1.f;
-			const bool bPosTie = !m_bArrowPreferredValid || fabsf(flScoreDist - flBestScore) <= 1.f;
+			const bool bPosBetter = m_bArrowPreferredValid && flScoreDist < flBestScore - 9.f;
+			const bool bPosTie = !m_bArrowPreferredValid || fabsf(flScoreDist - flBestScore) <= 9.f;
 			const bool bMarginTie = flMargin > flBestMargin - 0.05f;
 			if (!bFound
 				|| bPosBetter
@@ -1617,6 +1750,15 @@ bool CAimbotProjectileSim::HandleDirect(DirectHistory_t& mDirectHistory)
 
 		if (bFound)
 		{
+			if (!tBest.m_bStrictHead && m_bArrowStrictRemaining)
+			{
+				m_tBodyStash = tBest;
+				m_iBodyStashFlags = iType;
+				m_bBodyStash = true;
+				mDirectHistory.erase(it);
+				return bReturn;
+			}
+
 			m_iRollBudget = 360 / std::max(CFG::Aimbot_Projectile_NeckbreakerStep, 15);
 			m_bArrowCommitStage = true;
 			m_iResult = false;
@@ -1700,6 +1842,8 @@ int CAimbotProjectileSim::CanHit(Target_t& tTarget, C_TFPlayer* pLocal, C_TFWeap
 	m_bArrowPreferredValid = false;
 	m_iArrowTestBudget = 20;
 	m_bArrowFallbackStage = false;
+	m_bBodyStash = false;
+	m_bArrowStrictRemaining = false;
 
 	const bool bIsPlayer = tTarget.m_iTargetType == TargetEnum::Player && IsPlayer(tTarget.m_pEntity);
 	bool bSim = false;
@@ -1802,7 +1946,7 @@ int CAimbotProjectileSim::CanHit(Target_t& tTarget, C_TFPlayer* pLocal, C_TFWeap
 				break;
 
 			auto& [iIndex, tOffset] = *it;
-			if (bArrowHead && tOffset.m_bStrictHead && iIndex >= 600)
+			if (bArrowHead && tOffset.m_bStrictHead && iIndex >= ArrowHeadFallbackKey)
 			{
 				++it;
 				continue;
@@ -1878,20 +2022,22 @@ int CAimbotProjectileSim::CanHit(Target_t& tTarget, C_TFPlayer* pLocal, C_TFWeap
 			++it;
 		}
 
-		bool bHasActiveDirects = false;
-		for (const auto& [iIndex, tOffset] : mDirects)
-		{
-			if (!bArrowHead || !tOffset.m_bStrictHead || iIndex < 600)
-			{
-				bHasActiveDirects = true;
-				break;
-			}
-		}
-		if (!bHasActiveDirects && vSplashes.empty())
+		if (mDirects.empty() && vSplashes.empty())
 			break;
 	}
 
 	m_iResult = false, m_bUpdate = bUpdate;
+
+	m_bArrowStrictRemaining = false;
+	for (const auto& [iIndex, tOffset] : mDirects)
+	{
+		if (tOffset.m_bStrictHead)
+		{
+			m_bArrowStrictRemaining = true;
+			break;
+		}
+	}
+
 	if (!m_tInfo.m_flRadius || CFG::Aimbot_Amalgam_Projectile_Splash < SplashPredictionEnum::Prefer)
 		goto direct;
 	else
@@ -1910,7 +2056,7 @@ int CAimbotProjectileSim::CanHit(Target_t& tTarget, C_TFPlayer* pLocal, C_TFWeap
 			for (auto it = mDirects.begin(); it != mDirects.end();)
 			{
 				auto& [iIndex, tOffset] = *it;
-				if (!tOffset.m_bStrictHead || iIndex < 600)
+				if (!tOffset.m_bStrictHead)
 				{
 					++it;
 					continue;
@@ -1948,6 +2094,15 @@ int CAimbotProjectileSim::CanHit(Target_t& tTarget, C_TFPlayer* pLocal, C_TFWeap
 			if (HandleDirect(mDirectHistory))
 				break;
 		}
+	}
+
+	if (!m_iResult && m_bBodyStash)
+	{
+		m_bBodyStash = false;
+		m_bArrowCommitStage = true;
+		m_iResult = false;
+		HandlePoint(m_tBodyStash.m_vOrigin, m_tBodyStash.m_iSimtime, m_tBodyStash.m_flPitch, m_tBodyStash.m_flYaw, m_tBodyStash.m_flTime, m_tBodyStash.m_vPoint, PointTypeEnum::Direct, m_iBodyStashFlags, false);
+		m_bArrowCommitStage = false;
 	}
 
 	F::MoveSim->Restore(m_tMoveStorage);

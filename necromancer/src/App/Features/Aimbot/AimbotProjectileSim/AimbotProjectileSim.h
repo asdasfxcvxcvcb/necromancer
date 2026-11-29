@@ -229,6 +229,10 @@ private:
     int m_iArrowTestBudget = 0;
     bool m_bArrowFallbackStage = false;
     bool m_bArrowCommitStage = false;
+    Direct_t m_tBodyStash = {};
+    int m_iBodyStashFlags = 0;
+    bool m_bBodyStash = false;
+    bool m_bArrowStrictRemaining = false;
     float m_flLastHitMargin = -1.f;
     Vec3 m_vArrowPreferred = {};
     bool m_bArrowPreferredValid = false;
