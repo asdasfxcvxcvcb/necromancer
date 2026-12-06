@@ -24,22 +24,12 @@ static Color_t GetScoreboardColor(int iIndex)
 		return out;
 	}
 
-	// Check player tags
-	PlayerPriority priority{};
-	if (F::Players->GetInfo(iIndex, priority))
+	// The player's highest priority tag colors the name
+	const PlayerTags *pTags = F::Players->GetInfo(iIndex);
+	if (pTags)
 	{
-		if (priority.Cheater)
-			out = CFG::Color_Cheater;
-		else if (priority.Targeted)
-			out = CFG::Color_Targeted;
-		else if (priority.Nigger)
-			out = CFG::Color_Nigger;
-		else if (priority.RetardLegit)
-			out = CFG::Color_RetardLegit;
-		else if (priority.Streamer)
-			out = CFG::Color_Streamer;
-		else if (priority.Ignored)
-			out = CFG::Color_Friend;
+		if (const TagDef *pTopTag = F::Players->GetTopTag(*pTags))
+			out = pTopTag->Color;
 	}
 
 	return out;

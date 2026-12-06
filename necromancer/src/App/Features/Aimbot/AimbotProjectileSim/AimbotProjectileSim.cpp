@@ -2278,9 +2278,7 @@ std::vector<Target_t> CAimbotProjectileSim::GetTargets(C_TFPlayer* pLocal, C_TFW
 
 					if (CFG::Aimbot_Ignore_Untagged_Key != 0 && H::Input->IsDown(CFG::Aimbot_Ignore_Untagged_Key))
 					{
-						PlayerPriority playerPriority = {};
-						if (!F::Players->GetInfo(pPlayer->entindex(), playerPriority) ||
-							(!playerPriority.Cheater && !playerPriority.Targeted && !playerPriority.Nigger && !playerPriority.RetardLegit && !playerPriority.Streamer))
+						if (!F::Players->HasBehavior(pPlayer->entindex(), TAG_PRIORITY))
 							continue;
 					}
 				}

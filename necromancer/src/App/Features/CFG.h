@@ -755,6 +755,7 @@ namespace CFG
 	CFGVAR(Misc_AntiCheat_IgnoreNoSpreadDetection, false);
 
 	CFGVAR(Misc_IgnoreVAC_Enabled, false);
+	CFGVAR(Misc_InsecureBypass_Enabled, false); // let a game started with -insecure still join secure servers (Unibox InsecureBypass)
 
 	// Nav Bot
 	CFGVAR(NavBot_Enabled, false);
@@ -792,6 +793,13 @@ namespace CFG
 	CFGVAR(NavBot_DangerBL_Sentries, true);			// Enemy sentry guns
 	CFGVAR(NavBot_AutoJoinClass, 0);	// 0=Off, 1=Scout, 2=Sniper, 3=Soldier, 4=Demoman, 5=Medic, 6=Heavy, 7=Pyro, 8=Spy, 9=Engineer
 	CFGVAR(NavBot_AutoJoinTeam, 0);	// 0=Off, 1=Blue, 2=Red, 3=Spectator, 4=Random (Red or Blue only)
+
+	// Queue (NavBot tab) - AutoQueue.cpp
+	CFGVAR(NavBot_Queue_JoinOnKick, false);		// join a new casual queue as soon as we are kicked, no delay, keeps asking until a new match is entered, works without Auto Queue
+	CFGVAR(NavBot_Queue_RequeueOnKick, false);	// join a new casual queue after being kicked, NavBot_Queue_Delay first, gives up five minutes after the kick, works without Auto Queue
+	CFGVAR(NavBot_Queue_Delay, 5.0f);			// seconds to sit in the menu before re-queueing
+	CFGVAR(NavBot_Queue_AbandonNoNavmesh, false);	// leave a match whose map has no navmesh (needs Auto Queue + NavBot)
+	CFGVAR(NavBot_Queue_AbandonBelow, 0);		// leave a match with fewer real players than this, 0 = off (needs Auto Queue)
 	CFGVAR(NavBot_FollowTaggedPlayers, false); // Follow players tagged with "Follow Player" tag
 	CFGVAR(NavBot_FollowDistance, 200.0f); // Minimum distance to keep from followed player (prevents standing too close)
 	CFGVAR(NavBot_FollowSupplyDistance, 400.0f); // Max distance from followed player to go for health/ammo (0=unlimited)
@@ -898,6 +906,7 @@ namespace CFG
 	CFGVAR(Misc_Auto_F1, false);
 	CFGVAR(Misc_Auto_F2, false);
 	CFGVAR(Players_Auto_Tag_Votekickers, false);
+	CFGVAR(Players_Votekicker_Tag, std::string({ "retardlegit" })); // tag id votekickers get, see CPlayers::GetVotekickerTag
 	CFGVAR(Misc_Auto_Accept_Items, false);
 	CFGVAR(Misc_Auto_FastClassSwitch, false);
 	CFGVAR(Misc_Auto_Rejoin_On_Kick, false);
@@ -983,12 +992,8 @@ namespace CFG
 	CFGVAR(Color_Target, Color_t({ 57, 88, 254, 255 }));
 	CFGVAR(Color_Invulnerable, Color_t({ 165, 94, 234, 255 }));
 	CFGVAR(Color_Invisible, Color_t({ 209, 216, 224, 255 }));
-	CFGVAR(Color_Cheater, Color_t({ 248, 253, 8, 255 }));
-	CFGVAR(Color_RetardLegit, Color_t({ 253, 3, 11, 255 }));
-	CFGVAR(Color_Targeted, Color_t({ 255, 100, 0, 255 }));   // Orange for Targeted (same priority as Cheater)
-	CFGVAR(Color_Streamer, Color_t({ 138, 43, 226, 255 }));  // Purple for Streamer (same priority as RetardLegit)
-	CFGVAR(Color_Nigger, Color_t({ 139, 69, 19, 255 }));     // Brown for Nigger (same priority as Cheater)
-	CFGVAR(Color_FollowPlayer, Color_t({ 0, 255, 255, 255 })); // Cyan for Follow Player (NavBot follow tag)
+	CFGVAR(Color_Cheater, Color_t({ 248, 253, 8, 255 })); // generic warning color, follows the "cheater" tag's color
+	// tag colors live in the tag list (Players tab -> Tags), saved in configs under "Tags"
 	CFGVAR(Color_F2P, Color_t({ 200, 200, 200, 255 })); // F2P player tag color
 	CFGVAR(Color_Custom_Name, Color_t({ 255, 255, 255, 255 })); // Custom name color for all players
 	CFGVAR(Color_FakeModel, Color_t({ 0, 204, 204, 255 })); // Cyan for fake model
@@ -1110,6 +1115,7 @@ namespace CFG
 	CFGVAR(Menu_GroupBox_NavBot_Performance, 201); // Right column, order 1
 	CFGVAR(Menu_GroupBox_NavBot_Weapon, 101);        // Middle column, order 1 (under Preferences)
 	CFGVAR(Menu_GroupBox_NavBot_AutoScope, 102);    // Middle column, order 2 (under Weapon)
+	CFGVAR(Menu_GroupBox_NavBot_Queue, 2);          // Left column, order 2 (under Movement)
 
 	// Exploits tab
 	CFGVAR(Menu_GroupBox_Exploits_Shifting, 0);

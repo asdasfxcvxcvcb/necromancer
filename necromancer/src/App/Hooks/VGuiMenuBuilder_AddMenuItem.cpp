@@ -43,18 +43,18 @@ MAKE_HOOK(VGuiMenuBuilder_AddMenuItem, Signatures::VGuiMenuBuilder_AddMenuItem.G
 			CALL_ORIGINAL(rcx, "Show SteamID", "copysteamid", "profile");
 
 			// Get current player tags
-			PlayerPriority info{};
-			F::Players->GetInfo(s_iPlayerIndex, info);
+			const PlayerTags *pTags = F::Players->GetInfo(s_iPlayerIndex);
 
-			// Add tag management
+			// Add tag management - one entry per tag in the tag list
 			CALL_ORIGINAL(rcx, std::format("Tags for {}", s_sPlayerName).c_str(), "listtags", "tags");
-			CALL_ORIGINAL(rcx, info.Ignored ? "Remove Ignored" : "Add Ignored", "tag_ignored", "tags");
-			CALL_ORIGINAL(rcx, info.Cheater ? "Remove Cheater" : "Add Cheater", "tag_cheater", "tags");
-			CALL_ORIGINAL(rcx, info.Targeted ? "Remove Targeted" : "Add Targeted", "tag_targeted", "tags");
-			CALL_ORIGINAL(rcx, info.Nigger ? "Remove Nigger" : "Add Nigger", "tag_nigger", "tags");
-			CALL_ORIGINAL(rcx, info.RetardLegit ? "Remove Retard Legit" : "Add Retard Legit", "tag_retardlegit", "tags");
-			CALL_ORIGINAL(rcx, info.Streamer ? "Remove Streamer" : "Add Streamer", "tag_streamer", "tags");
-			CALL_ORIGINAL(rcx, info.FollowPlayer ? "Remove Follow Player" : "Add Follow Player", "tag_followplayer", "tags");
+
+			const auto &vecTags = F::Players->GetTags();
+			for (int nSlot = 0; nSlot < static_cast<int>(vecTags.size()); nSlot++)
+			{
+				const TagDef &tag = vecTags[static_cast<size_t>(nSlot)];
+				const bool bHas = pTags && pTags->Has(nSlot);
+				CALL_ORIGINAL(rcx, std::format("{} {}", bHas ? "Remove" : "Add", tag.Name).c_str(), std::format("tag_{}", tag.Id).c_str(), "tags");
+			}
 		}
 
 		return pReturn;
@@ -83,84 +83,43 @@ MAKE_HOOK(CTFClientScoreBoardDialog_OnCommand, Signatures::CTFClientScoreBoardDi
 	}
 	else if (strcmp(command, "listtags") == 0)
 	{
-		// Show current tags in chat
-		PlayerPriority info{};
-		if (F::Players->GetInfo(s_iPlayerIndex, info))
+		// Show current tags in chat, highest priority first
+		const PlayerTags *pTags = F::Players->GetInfo(s_iPlayerIndex);
+		std::string sTags = "Tags: ";
+		if (pTags)
 		{
-			std::string tags = "Tags: ";
-			if (info.Ignored) tags += "[Ignored] ";
-			if (info.Cheater) tags += "[Cheater] ";
-			if (info.Targeted) tags += "[Targeted] ";
-			if (info.Nigger) tags += "[Nigger] ";
-			if (info.RetardLegit) tags += "[Retard Legit] ";
-			if (info.Streamer) tags += "[Streamer] ";
-			if (info.FollowPlayer) tags += "[Follow Player] ";
-			if (!info.Ignored && !info.Cheater && !info.Targeted && !info.Nigger && !info.RetardLegit && !info.Streamer && !info.FollowPlayer) tags += "None";
-			I::ClientModeShared->m_pChatElement->ChatPrintf(0, std::format("{} - {}", s_sPlayerName, tags).c_str());
+			F::Players->ForEachTag(*pTags, [&](const TagDef &tag)
+			{
+				sTags += std::format("[{}] ", tag.Name);
+			});
 		}
+		else
+		{
+			sTags += "None";
+		}
+
+		I::ClientModeShared->m_pChatElement->ChatPrintf(0, std::format("{} - {}", s_sPlayerName, sTags).c_str());
 		return;
 	}
-	else if (strcmp(command, "tag_ignored") == 0)
+	else if (strncmp(command, "tag_", 4) == 0)
 	{
-		PlayerPriority info{};
-		F::Players->GetInfo(s_iPlayerIndex, info);
-		info.Ignored = !info.Ignored;
-		F::Players->Mark(s_iPlayerIndex, info);
-		I::ClientModeShared->m_pChatElement->ChatPrintf(0, std::format("{} {} Ignored tag", s_sPlayerName, info.Ignored ? "added to" : "removed from").c_str());
-		return;
-	}
-	else if (strcmp(command, "tag_cheater") == 0)
-	{
-		PlayerPriority info{};
-		F::Players->GetInfo(s_iPlayerIndex, info);
-		info.Cheater = !info.Cheater;
-		F::Players->Mark(s_iPlayerIndex, info);
-		I::ClientModeShared->m_pChatElement->ChatPrintf(0, std::format("{} {} Cheater tag", s_sPlayerName, info.Cheater ? "added to" : "removed from").c_str());
-		return;
-	}
-	else if (strcmp(command, "tag_retardlegit") == 0)
-	{
-		PlayerPriority info{};
-		F::Players->GetInfo(s_iPlayerIndex, info);
-		info.RetardLegit = !info.RetardLegit;
-		F::Players->Mark(s_iPlayerIndex, info);
-		I::ClientModeShared->m_pChatElement->ChatPrintf(0, std::format("{} {} Retard Legit tag", s_sPlayerName, info.RetardLegit ? "added to" : "removed from").c_str());
-		return;
-	}
-	else if (strcmp(command, "tag_targeted") == 0)
-	{
-		PlayerPriority info{};
-		F::Players->GetInfo(s_iPlayerIndex, info);
-		info.Targeted = !info.Targeted;
-		F::Players->Mark(s_iPlayerIndex, info);
-		I::ClientModeShared->m_pChatElement->ChatPrintf(0, std::format("{} {} Targeted tag", s_sPlayerName, info.Targeted ? "added to" : "removed from").c_str());
-		return;
-	}
-	else if (strcmp(command, "tag_streamer") == 0)
-	{
-		PlayerPriority info{};
-		F::Players->GetInfo(s_iPlayerIndex, info);
-		info.Streamer = !info.Streamer;
-		F::Players->Mark(s_iPlayerIndex, info);
-		I::ClientModeShared->m_pChatElement->ChatPrintf(0, std::format("{} {} Streamer tag", s_sPlayerName, info.Streamer ? "added to" : "removed from").c_str());
-		return;
-	}
-	else if (strcmp(command, "tag_followplayer") == 0)
-	{
-		PlayerPriority info{};
-		F::Players->GetInfo(s_iPlayerIndex, info);
-		info.FollowPlayer = !info.FollowPlayer;
-		F::Players->Mark(s_iPlayerIndex, info);
-		I::ClientModeShared->m_pChatElement->ChatPrintf(0, std::format("{} {} Follow Player tag", s_sPlayerName, info.FollowPlayer ? "added to" : "removed from").c_str());
-		return;
-	}
-	else if (strcmp(command, "tag_nigger") == 0)
-	{
-		PlayerPriority info{};
-		F::Players->GetInfo(s_iPlayerIndex, info);
-		info.Nigger = !info.Nigger;
-		F::Players->Mark(s_iPlayerIndex, info);
-		I::ClientModeShared->m_pChatElement->ChatPrintf(0, std::format("{} {} Nigger tag", s_sPlayerName, info.Nigger ? "added to" : "removed from").c_str());
+		// "tag_<id>" toggles that tag on the player
+		const int nSlot = F::Players->FindTag(command + 4);
+		if (nSlot < 0)
+			return;
+
+		const TagDef &tag = F::Players->GetTags()[static_cast<size_t>(nSlot)];
+		const PlayerTags *pBefore = F::Players->GetInfo(s_iPlayerIndex);
+		const bool bHad = pBefore && pBefore->Has(nSlot);
+
+		F::Players->ToggleTag(s_iPlayerIndex, nSlot);
+
+		const PlayerTags *pAfter = F::Players->GetInfo(s_iPlayerIndex);
+		const bool bHas = pAfter && pAfter->Has(nSlot);
+		if (bHad == bHas)
+			return; // yourself, or they left the server
+
+		I::ClientModeShared->m_pChatElement->ChatPrintf(0, std::format("{} {} {} tag", s_sPlayerName, bHas ? "added to" : "removed from", tag.Name).c_str());
 		return;
 	}
 

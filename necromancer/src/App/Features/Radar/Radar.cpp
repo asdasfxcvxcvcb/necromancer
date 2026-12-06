@@ -427,11 +427,7 @@ void CRadar::Run()
 
 			bool bIsIgnoredTag = false;
 			if (!bIsLocal && !bIsFriend && bIsTeammate)
-			{
-				PlayerPriority playerPriority = {};
-				if (F::Players->GetInfo(pPlayer->entindex(), playerPriority))
-					bIsIgnoredTag = playerPriority.Ignored;
-			}
+				bIsIgnoredTag = F::Players->HasBehavior(pPlayer->entindex(), TAG_IGNORED);
 
 			if (!bIsLocal && bIsTeammate && !bIsFriend && !bIsIgnoredTag && (bFriendTeammates || bIgnoreTeammates))
 			{

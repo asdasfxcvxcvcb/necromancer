@@ -73,14 +73,12 @@ namespace
 
 	bool IsIgnoredIndex(int iIndex)
 	{
-		PlayerPriority priority{};
-		return F::Players->GetInfo(iIndex, priority) && priority.Ignored;
+		return F::Players->HasBehavior(iIndex, TAG_IGNORED);
 	}
 
 	bool IsCheaterIndex(int iIndex)
 	{
-		PlayerPriority priority{};
-		return F::Players->GetInfo(iIndex, priority) && priority.Cheater;
+		return F::Players->HasBehavior(iIndex, TAG_CHEATER);
 	}
 
 	bool TraceToEntity(C_TFPlayer* pPlayer, C_BaseEntity* pEntity, const Vec3& vPlayerOrigin, const Vec3& vEntityOrigin,

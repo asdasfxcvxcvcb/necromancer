@@ -119,15 +119,8 @@ void CTF2Glow::Run()
 			if (bIgnoreFriends && bIsFriend)
 				continue;
 
-			bool bIsTagged = false;
-			if (!bIgnoreTagged)
-			{
-				PlayerPriority playerPriority = {};
-				if (F::Players->GetInfo(pPlayer->entindex(), playerPriority))
-				{
-					bIsTagged = playerPriority.Cheater || playerPriority.RetardLegit || playerPriority.Ignored || playerPriority.Targeted || playerPriority.Streamer || playerPriority.Nigger;
-				}
-			}
+			// tagged = any tag other than a pure follow one
+			const bool bIsTagged = !bIgnoreTagged && F::Players->HasBehavior(pPlayer->entindex(), TAG_NON_FOLLOW);
 
 			const int nPlayerTeam = pPlayer->m_iTeamNum();
 			const bool bIsTeammate = nPlayerTeam == nLocalTeam;

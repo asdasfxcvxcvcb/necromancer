@@ -47,9 +47,9 @@ MAKE_HOOK(IBaseClientDLL_LevelInitPostEntity, Memory::GetVFunc(I::BaseClientDLL,
 	{
 		for (int n{}; n < I::EngineClient->GetMaxClients() + 1; n++)
 		{
-			PlayerPriority pi{};
+			const PlayerTags *pi = F::Players->GetInfo(n);
 
-			if (F::Players->GetInfo(n, pi))
+			if (pi)
 			{
 				player_info_t pi_game{};
 
@@ -58,37 +58,11 @@ MAKE_HOOK(IBaseClientDLL_LevelInitPostEntity, Memory::GetVFunc(I::BaseClientDLL,
 					continue;
 				}
 
-				// every tag announces on level init, in the same priority order
-				// the ESP name/tag colors use
-				if (pi.Cheater)
+				// every tag announces on level init, highest priority first
+				F::Players->ForEachTag(*pi, [&](const TagDef &tag)
 				{
-					I::ClientModeShared->m_pChatElement->ChatPrintf(0, std::format("\x1{} is marked as \x8{}[Cheater]", pi_game.name, CFG::Color_Cheater.toHexStr()).c_str());
-				}
-
-				if (pi.Targeted)
-				{
-					I::ClientModeShared->m_pChatElement->ChatPrintf(0, std::format("\x1{} is marked as \x8{}[Targeted]", pi_game.name, CFG::Color_Targeted.toHexStr()).c_str());
-				}
-
-				if (pi.Nigger)
-				{
-					I::ClientModeShared->m_pChatElement->ChatPrintf(0, std::format("\x1{} is marked as \x8{}[Nigger]", pi_game.name, CFG::Color_Nigger.toHexStr()).c_str());
-				}
-
-				if (pi.RetardLegit)
-				{
-					I::ClientModeShared->m_pChatElement->ChatPrintf(0, std::format("\x1{} is marked as \x8{}[Retard Legit]", pi_game.name, CFG::Color_RetardLegit.toHexStr()).c_str());
-				}
-
-				if (pi.Streamer)
-				{
-					I::ClientModeShared->m_pChatElement->ChatPrintf(0, std::format("\x1{} is marked as \x8{}[Streamer]", pi_game.name, CFG::Color_Streamer.toHexStr()).c_str());
-				}
-
-				if (pi.Ignored)
-				{
-					I::ClientModeShared->m_pChatElement->ChatPrintf(0, std::format("\x1{} is marked as \x8{}[Ignored]", pi_game.name, CFG::Color_Friend.toHexStr()).c_str());
-				}
+					I::ClientModeShared->m_pChatElement->ChatPrintf(0, std::format("\x1{} is marked as \x8{}[{}]", pi_game.name, Color_t{ tag.Color }.toHexStr(), tag.Name).c_str());
+				});
 			}
 		}
 	}

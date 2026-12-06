@@ -136,43 +136,17 @@ MAKE_HOOK(CGameEventManager_FireEventIntern, Signatures::CGameEventManager_FireE
 
 		if (uHash == player_connect_client && bClientOnly && CFG::Visuals_Chat_Player_List_Info)
 		{
-			PlayerPriority pi{};
+			const PlayerTags *pi = F::Players->GetInfoGUID(event->GetString("networkid"));
 
-			if (F::Players->GetInfoGUID(event->GetString("networkid"), pi))
+			if (pi)
 			{
 				const char* const name{ event->GetString("name") };
 
-				// every tag announces on connect, in the same priority order the
-				// ESP name/tag colors use
-				if (pi.Cheater)
+				// every tag announces on connect, highest priority first
+				F::Players->ForEachTag(*pi, [&](const TagDef &tag)
 				{
-					I::ClientModeShared->m_pChatElement->ChatPrintf(0, std::format("\x1{} is marked as \x8{}[Cheater]", name, CFG::Color_Cheater.toHexStr()).c_str());
-				}
-
-				if (pi.Targeted)
-				{
-					I::ClientModeShared->m_pChatElement->ChatPrintf(0, std::format("\x1{} is marked as \x8{}[Targeted]", name, CFG::Color_Targeted.toHexStr()).c_str());
-				}
-
-				if (pi.Nigger)
-				{
-					I::ClientModeShared->m_pChatElement->ChatPrintf(0, std::format("\x1{} is marked as \x8{}[Nigger]", name, CFG::Color_Nigger.toHexStr()).c_str());
-				}
-
-				if (pi.RetardLegit)
-				{
-					I::ClientModeShared->m_pChatElement->ChatPrintf(0, std::format("\x1{} is marked as \x8{}[Retard Legit]", name, CFG::Color_RetardLegit.toHexStr()).c_str());
-				}
-
-				if (pi.Streamer)
-				{
-					I::ClientModeShared->m_pChatElement->ChatPrintf(0, std::format("\x1{} is marked as \x8{}[Streamer]", name, CFG::Color_Streamer.toHexStr()).c_str());
-				}
-
-				if (pi.Ignored)
-				{
-					I::ClientModeShared->m_pChatElement->ChatPrintf(0, std::format("\x1{} is marked as \x8{}[Ignored]", name, CFG::Color_Friend.toHexStr()).c_str());
-				}
+					I::ClientModeShared->m_pChatElement->ChatPrintf(0, std::format("\x1{} is marked as \x8{}[{}]", name, Color_t{ tag.Color }.toHexStr(), tag.Name).c_str());
+				});
 			}
 		}
 

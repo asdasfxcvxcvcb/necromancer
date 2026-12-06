@@ -2,11 +2,25 @@
 #include "../../Utils/Memory/Memory.h"
 #include "../Steam/SteamTypes.h"
 
+#include <cstdint>
+
 // Signatures for GC client system
 MAKE_SIGNATURE(CGCClientSharedObjectCache_FindTypeCache, "client.dll", "48 89 5C 24 ? 48 89 74 24 ? 57 48 83 EC ? 0F B7 59 ? BE", 0x0);
 MAKE_SIGNATURE(CTFGCClientSystem_GetParty, "client.dll", "48 83 EC ? 48 8B 89 ? ? ? ? 48 85 C9 74 ? BA ? ? ? ? E8 ? ? ? ? 48 85 C0 74 ? 8B 48 ? 85 C9 74 ? 48 8B 40 ? FF C9", 0x0);
 MAKE_SIGNATURE(CTFGCClientSystem_PingThink, "client.dll", "40 55 41 54 41 55 48 8D AC 24", 0x0);
 MAKE_SIGNATURE(CTFGCClientSystem_UpdateAssignedLobby, "client.dll", "40 55 53 41 54 41 56 41 57 48 8B EC", 0x0);
+// sends the GC the "leave my current match" message (casual / competitive / MvM only)
+MAKE_SIGNATURE(CTFGCClientSystem_AbandonCurrentMatch, "client.dll", "48 83 EC ? 48 89 5C 24 ? 48 8B D9 48 8D 0D ? ? ? ? 48 89 74 24", 0x0);
+// the game's own "is a match assigned to us that has not ended" test, and the connect to that
+// match's server - the only place the game connects to a match, and the menu's match-join
+// notification is the only thing that calls it
+MAKE_SIGNATURE(CTFGCClientSystem_BHaveLiveMatch, "client.dll", "40 53 48 83 EC 20 48 8B D9 48 81 C1 ? ? ? ? E8 ? ? ? ? 84 C0 74 ? 80 BB ? ? ? ? ? 75 ? B0 01 48 83 C4 20 5B C3", 0x0);
+MAKE_SIGNATURE(CTFGCClientSystem_JoinMMMatch, "client.dll", "48 89 5C 24 ? 57 48 83 EC ? 48 8B D9 48 81 C1 ? ? ? ? E8 ? ? ? ? 84 C0 0F 84", 0x0);
+// the matches the GC is offering us - a match found for a queue arrives as one of these, and is
+// only assigned once it has been taken
+MAKE_SIGNATURE(CTFGCClientSystem_GetNumMatchInvites, "client.dll", "48 83 EC 28 48 8B 89 ? ? ? ? 48 85 C9 74 ? BA ? ? ? ? E8 ? ? ? ? 48 85 C0 74 ? 8B 40 ? 48 83 C4 28 C3", 0x0);
+MAKE_SIGNATURE(CTFGCClientSystem_GetMatchInvite, "client.dll", "48 89 5C 24 08 48 89 74 24 10 57 48 83 EC 30 48 8B F1 41 8B D8 48 8B 89 ? ? ? ? 48 8B FA 48 85 C9 74 ? BA ? ? ? ? E8", 0x0);
+MAKE_SIGNATURE(CTFGCClientSystem_RequestAcceptMatchInvite, "client.dll", "41 55 41 56 48 83 EC ? 48 83 B9 ? ? ? ? 00 4C 8B EA 4C 8B F1 0F 85", 0x0);
 
 // Lobby player proto - contains F2P status and party info
 struct CTFLobbyPlayerProto
@@ -140,6 +154,14 @@ public:
 	}
 };
 
+// A match the GC is offering us, as the game's GetMatchInvite fills it in
+struct SMatchInvite
+{
+	uint64_t uLobbyID = 0;	// the match's lobby, which the offer is taken by
+	uint32_t uPad0 = 0;		// filled in by the game, not read here
+	int32_t nPad1 = -1;
+};
+
 // TF2 GC Client System - main interface for lobby/party data
 class CTFGCClientSystem
 {
@@ -157,6 +179,61 @@ public:
 		static auto fn = reinterpret_cast<void(__thiscall*)(void*)>(Signatures::CTFGCClientSystem_PingThink.Get());
 		if (fn)
 			fn(this);
+	}
+
+	void AbandonCurrentMatch()
+	{
+		static auto fn = reinterpret_cast<void(__thiscall*)(void*)>(Signatures::CTFGCClientSystem_AbandonCurrentMatch.Get());
+		if (fn)
+			fn(this);
+	}
+
+	// A match the GC has assigned us that has not ended
+	bool BHaveLiveMatch()
+	{
+		static auto fn = reinterpret_cast<bool(__thiscall*)(void*)>(Signatures::CTFGCClientSystem_BHaveLiveMatch.Get());
+		return fn ? fn(this) : false;
+	}
+
+	// The SteamID of the match currently assigned to us - the one BHaveLiveMatch tests, and what
+	// the GC replaces when it assigns a different match. A match a queue finds comes as a new
+	// assignment, so it reads differently from the one the queue went out under
+	uint64_t GetAssignedLobbyID()
+	{
+		return *reinterpret_cast<uint64_t*>(reinterpret_cast<uintptr_t>(this) + 1880);
+	}
+
+	// Connects to the assigned match's server. It is the game's own, the one the menu's match-join
+	// notification makes, and does nothing without an assigned match to connect to. The connect is
+	// only queued by it, to be run by the engine later in the frame
+	void JoinMMMatch()
+	{
+		static auto fn = reinterpret_cast<void(__thiscall*)(void*)>(Signatures::CTFGCClientSystem_JoinMMMatch.Get());
+		if (fn)
+			fn(this);
+	}
+
+	// The matches the GC is offering us. A match found for a queue arrives as one, and is only
+	// assigned once it has been taken
+	int GetNumMatchInvites()
+	{
+		static auto fn = reinterpret_cast<int(__thiscall*)(void*)>(Signatures::CTFGCClientSystem_GetNumMatchInvites.Get());
+		return fn ? fn(this) : 0;
+	}
+
+	bool GetMatchInvite(int nIndex, SMatchInvite* pInvite)
+	{
+		using fn_t = SMatchInvite*(__thiscall*)(void*, SMatchInvite*, int);
+		static auto fn = reinterpret_cast<fn_t>(Signatures::CTFGCClientSystem_GetMatchInvite.Get());
+		return fn && fn(this, pInvite, nIndex) && pInvite->uLobbyID != 0;
+	}
+
+	// Takes an offer of a match. Returns without sending while an earlier one is still with the GC
+	void RequestAcceptMatchInvite(uint64_t uLobbyID)
+	{
+		static auto fn = reinterpret_cast<void(__thiscall*)(void*, uint64_t)>(Signatures::CTFGCClientSystem_RequestAcceptMatchInvite.Get());
+		if (fn)
+			fn(this, uLobbyID);
 	}
 
 	CGCClientSharedObjectCache* GetSOCache()

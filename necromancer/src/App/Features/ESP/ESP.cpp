@@ -312,9 +312,8 @@ void CESP::Run()
 			// Cache player index ONCE - used multiple times per player
 			const int nPlayerIndex = pPlayer->entindex();
 
-			// OPTIMIZATION: Get player priority info ONCE per player instead of 4+ times
-			PlayerPriority playerPriority = {};
-			bool bHasPriorityInfo = false;
+			// OPTIMIZATION: Look up the player's tags ONCE per player instead of 4+ times
+			const PlayerTags *pPlayerTags = nullptr;
 				bool bIsTagged = false;
 				bool bIsIgnoredTag = false;
 				bool bIsFriend = false;
@@ -331,12 +330,12 @@ void CESP::Run()
 						continue;
 
 					// Get player info ONCE and reuse throughout
-					bHasPriorityInfo = F::Players->GetInfo(nPlayerIndex, playerPriority);
-					if (bHasPriorityInfo)
+					pPlayerTags = F::Players->GetInfo(nPlayerIndex);
+					if (pPlayerTags)
 					{
-						bIsIgnoredTag = playerPriority.Ignored;
+						bIsIgnoredTag = (pPlayerTags->Flags & TAG_IGNORED) != 0;
 						if (!bIgnoreTagged || bFriendTeammates)
-							bIsTagged = playerPriority.Cheater || playerPriority.RetardLegit || playerPriority.Ignored || playerPriority.Targeted || playerPriority.Streamer || playerPriority.Nigger;
+							bIsTagged = (pPlayerTags->Flags & TAG_NON_FOLLOW) != 0;
 					}
 
 					// Check if this is a tagged teammate that should be ignored
@@ -399,34 +398,26 @@ void CESP::Run()
 
 						Math::RotateTriangle(vPoints, vAngle.y);
 
-						H::Draw->FilledTriangle(vPoints, F::VisualUtils->GetEntityColor(pLocal, pPlayer, bIsFriend, bHasPriorityInfo, playerPriority));
+						H::Draw->FilledTriangle(vPoints, F::VisualUtils->GetEntityColor(pLocal, pPlayer, bIsFriend, pPlayerTags));
 				}
 
 				continue;
 			}
 
 			// OPTIMIZATION: Cache colors and values ONCE per player
-			auto entColor = F::VisualUtils->GetEntityColor(pLocal, pPlayer, bIsFriend, bHasPriorityInfo, playerPriority);
+			auto entColor = F::VisualUtils->GetEntityColor(pLocal, pPlayer, bIsFriend, pPlayerTags);
 			auto textColor = CFG::ESP_Text_Color == 0 ? entColor : CFG::Color_ESP_Text;
 
-			// Determine name/weapon color ONCE using cached priority info
+			// Determine name/weapon color ONCE using cached tag info - the highest priority tag colors it
 			Color_t nameColor = textColor;
 			if (CFG::Misc_Enemy_Custom_Name_Color)
 			{
 				nameColor = CFG::Color_Custom_Name;
 			}
-			else if (bHasPriorityInfo)
+			else if (pPlayerTags)
 			{
-				if (playerPriority.Cheater)
-					nameColor = CFG::Color_Cheater;
-				else if (playerPriority.Targeted)
-					nameColor = CFG::Color_Targeted;
-				else if (playerPriority.RetardLegit)
-					nameColor = CFG::Color_RetardLegit;
-				else if (playerPriority.Streamer)
-					nameColor = CFG::Color_Streamer;
-				else if (playerPriority.Ignored)
-					nameColor = CFG::Color_Friend;
+				if (const TagDef *pTopTag = F::Players->GetTopTag(*pPlayerTags))
+					nameColor = pTopTag->Color;
 			}
 
 			int nTextOffsetY = 0;
@@ -507,88 +498,21 @@ void CESP::Run()
 					tagOffset += nFontSmallTall + SPACING_Y;
 				}
 
-				// Draw Cheater tag
-				if (bHasPriorityInfo && playerPriority.Cheater)
+				// Every tag, highest priority first, in its own color
+				if (pPlayerTags)
 				{
-					H::Draw->String(
-						fontSmall,
-						xCenter,
-						baseY - tagOffset,
-						CFG::Color_Cheater,
-						POS_CENTERX,
-						"Cheater"
-					);
-					tagOffset += nFontSmallTall + SPACING_Y;
-				}
-
-				// Draw Targeted tag (same priority as Cheater)
-				if (bHasPriorityInfo && playerPriority.Targeted)
-				{
-					H::Draw->String(
-						fontSmall,
-						xCenter,
-						baseY - tagOffset,
-						CFG::Color_Targeted,
-						POS_CENTERX,
-						"Targeted"
-					);
-					tagOffset += nFontSmallTall + SPACING_Y;
-				}
-
-				// Draw Nigger tag (same priority as Cheater)
-				if (bHasPriorityInfo && playerPriority.Nigger)
-				{
-					H::Draw->String(
-						fontSmall,
-						xCenter,
-						baseY - tagOffset,
-						CFG::Color_Nigger,
-						POS_CENTERX,
-						"Nigger"
-					);
-					tagOffset += nFontSmallTall + SPACING_Y;
-				}
-
-				// Draw Retard Legit tag - use cached priority info
-				if (bHasPriorityInfo && playerPriority.RetardLegit)
-				{
-					H::Draw->String(
-						fontSmall,
-						xCenter,
-						baseY - tagOffset,
-						CFG::Color_RetardLegit,
-						POS_CENTERX,
-						"Retard Legit"
-					);
-					tagOffset += nFontSmallTall + SPACING_Y;
-				}
-
-				// Draw Streamer tag (same priority as Retard Legit)
-				if (bHasPriorityInfo && playerPriority.Streamer)
-				{
-					H::Draw->String(
-						fontSmall,
-						xCenter,
-						baseY - tagOffset,
-						CFG::Color_Streamer,
-						POS_CENTERX,
-						"Streamer"
-					);
-					tagOffset += nFontSmallTall + SPACING_Y;
-				}
-
-				// Draw Ignored tag - use cached priority info
-				if (bHasPriorityInfo && playerPriority.Ignored)
-				{
-					H::Draw->String(
-						fontSmall,
-						xCenter,
-						baseY - tagOffset,
-						CFG::Color_Friend,
-						POS_CENTERX,
-						"Ignored"
-					);
-					tagOffset += nFontSmallTall + SPACING_Y;
+					F::Players->ForEachTag(*pPlayerTags, [&](const TagDef &tag)
+					{
+						H::Draw->String(
+							fontSmall,
+							xCenter,
+							baseY - tagOffset,
+							tag.Color,
+							POS_CENTERX,
+							Utils::ConvertUtf8ToWide(tag.Name).c_str()
+						);
+						tagOffset += nFontSmallTall + SPACING_Y;
+					});
 				}
 			}
 

@@ -677,6 +677,7 @@ static const char *FindCuratedDescription(const void *pVar)
 		{ &CFG::Aimbot_Hitscan_Fake_Latency, "Chokes input packets so your aim resolves against older enemy positions." },
 		{ &CFG::Aimbot_Hitscan_Fake_Interp, "Adds artificial interpolation delay to widen the aimable window." },
 		{ &CFG::Aimbot_Projectile_Neckbreaker, "Twists the visible head position to land otherwise impossible shots." },
+		{ &CFG::Aimbot_Projectile_AutoRepair, "Automatically shoots your buildings when using The Rescue Ranger" },
 		{ &CFG::Triggerbot_Active, "Master triggerbot switch for the Auto sub-features." },
 		{ &CFG::Triggerbot_Key, "Hold to activate triggerbot features that are not Always On." },
 		{ &CFG::AutoUber_Active, "Automatically pops your Uber when incoming damage crosses the strictness threshold." },
@@ -709,6 +710,7 @@ static const char *FindCuratedDescription(const void *pVar)
 		{ &CFG::Misc_AntiCheat_Enabled, "Clamps ticks and fakelag to safer values for anti-cheat servers." },
 		{ &CFG::Misc_AntiCheat_IgnoreTickLimit, "Ignores the safe tick clamp even with compatibility enabled." },
 		{ &CFG::Misc_IgnoreVAC_Enabled, "Blocks VAC status checks so flagged sessions keep running." },
+		{ &CFG::Misc_InsecureBypass_Enabled, "Lets a game started with -insecure still join secure servers by skipping the engine's secure-server check." },
 		{ &CFG::Misc_Bunnyhop, "Automatically jumps the tick you touch the ground." },
 		{ &CFG::Misc_EdgeJump, "Jumps automatically at ledges when the edge key is held." },
 		{ &CFG::Misc_AutoJumpbug, "Unducks and jumps on landing frames to skip fall damage." },
@@ -727,7 +729,12 @@ static const char *FindCuratedDescription(const void *pVar)
 		{ &CFG::Misc_Ping_Reducer_Active, "Enables the command-rate tuning." },
 		{ &CFG::Misc_Report_Spam, "Sends GC player reports at the configured rate. High rates get flagged." },
 		{ &CFG::Misc_Trade_Spam, "Sends trade requests at the configured rate." },
-		{ &CFG::Misc_Auto_Queue, "Re-queues casual automatically after a match ends." },
+		{ &CFG::Misc_Auto_Queue, "Keeps you queued for casual all the time, in a match too: the next one is asked for while this one runs, and is joined once the match is over. Also queues after a match ends or you get kicked." },
+		{ &CFG::NavBot_Queue_JoinOnKick, "Joins a new casual queue as soon as you get kicked, even when Auto Queue is off, and keeps re-queueing until a new match is actually entered: a queue the game coordinator refuses or drops is asked for again. No delay, does not give up." },
+		{ &CFG::NavBot_Queue_RequeueOnKick, "Joins a new casual queue after you get kicked, even when Auto Queue is off: waits Requeue Delay first, keeps re-queueing while no new match is entered, and gives up five minutes after the kick. Join Queue when kicked goes first when both are on." },
+		{ &CFG::NavBot_Queue_Delay, "How many seconds Requeue If Kicked waits after a kick before joining a queue. Auto Queue and Join Queue when kicked do not use this delay." },
+		{ &CFG::NavBot_Queue_AbandonNoNavmesh, "With Auto Queue and NavBot on, leaves a match whose map has no navmesh and queues for a new one." },
+		{ &CFG::NavBot_Queue_AbandonBelow, "With Auto Queue on, leaves a match with fewer real players than this and queues for a new one. 0 turns it off." },
 		{ &CFG::Misc_Auto_F1, "Accepts vote kicks against you automatically." },
 		{ &CFG::Misc_Auto_F2, "Declines vote kicks against you automatically." },
 		{ &CFG::Misc_Auto_Disguise, "Auto-disguises as the picked enemy class after kills." },
@@ -879,7 +886,7 @@ static const char *FindCuratedDescription(const void *pVar)
 		{ &CFG::Misc_Taunt_Spin_Sine, "Taunt spin speed follows a sine wave instead of constant rotation." },
 		{ &CFG::Misc_Auto_Accept_Items, "Auto-accepts the item drop popup." },
 		{ &CFG::Misc_Auto_FastClassSwitch, "Instantly switches class on death without the menu." },
-		{ &CFG::Misc_Auto_Rejoin_On_Kick, "Automatically re-queues if you get vote-kicked." },
+		{ &CFG::Misc_Auto_Rejoin_On_Kick, "Runs retry after you get kicked, which reconnects to the same server. To land in a new casual match instead use NavBot - Queue - Join Queue when kicked." },
 		{ &CFG::Misc_Trade_Spam_Tagged_Only, "Trade spam only targets players you tagged." },
 		{ &CFG::Misc_Projectile_Dodge_Only_Warp, "Projectile dodge only reacts by warping, never by normal movement." },
 		{ &CFG::Misc_Projectile_Dodge_Use_Warp, "Projectile dodge may spend warp ticks to dodge." },
@@ -1815,7 +1822,7 @@ bool CMenu::InputKey(const char *szLabel, int &nKeyOut)
 			{
 				if (H::Input->IsPressed(n))
 				{
-					if (n == VK_INSERT || n == VK_F3 || n == VK_PRIOR) {
+					if (n == VK_INSERT || n == VK_F3) {
 						m_mapStates[&nKeyOut] = false;
 						break;
 					}
@@ -1988,12 +1995,59 @@ bool CMenu::playerListButton(const wchar_t *label, int nCustomWidth, Color_t clr
 	m_nLastButtonW = w;
 	return bCallback;
 }
+bool CMenu::TagButton(int x, int y, int w, int h, const std::wstring &sLabel, const Color_t &clr, const char *szTip)
+{
+	const bool bHovered = IsHovered(x, y, w, h, nullptr);
+	// the label doubles as the tooltip title and key, the panel skips untitled controls
+	const std::string sTitle = Utils::ConvertWideToUTF8(sLabel);
+	TrackControl(sTitle.c_str(), nullptr, 4, bHovered, szTip);
+
+	bool bClicked = false;
+	if (bHovered && H::Input->IsPressed(VK_LBUTTON) && !m_bClickConsumed)
+		bClicked = m_bClickConsumed = true;
+
+	const Color_t clrAccent = CFG::Menu_Accent_Primary;
+	H::Draw->Rect(x, y, w, h, Color_t{ clrAccent.r, clrAccent.g, clrAccent.b, bHovered ? static_cast<byte>(50) : static_cast<byte>(0) });
+	H::Draw->OutlinedRect(x, y, w, h, clrAccent);
+
+	// hover brightens the label without losing the tag color
+	const Color_t clrActive = CFG::Menu_Text_Active;
+	const auto Blend = [&](const unsigned char a, const unsigned char b) -> unsigned char
+	{
+		return bHovered ? static_cast<unsigned char>(a + (b - a) * 0.6f) : a;
+	};
+	const Color_t clrText{ Blend(clr.r, clrActive.r), Blend(clr.g, clrActive.g), Blend(clr.b, clrActive.b), clr.a };
+
+	H::Draw->StartClipping(x, y, w, h);
+	H::Draw->String(H::Fonts->Get(EFonts::Menu), x + (w / 2), y + (h / 2) - 1, clrText, POS_CENTERXY, sLabel.c_str());
+	H::Draw->EndClipping();
+
+	return bClicked;
+}
+
 struct TextInputState_t
 {
 	std::string m_strUndo;
 	int m_nCaret = 0;
 	int m_nAnchor = 0;
 };
+
+// Text is drawn with the scaled font while the layout transform is on, so
+// measuring the plain font leaves the caret short of the real text end, sitting
+// inside the letters. Measure what is actually drawn, then scale the pixels
+// back into design units.
+int CMenu::TextWidth(const wchar_t *wszText, EFonts eFont) const
+{
+	const CFont &font = H::Fonts->Get(eFont);
+	int w = 0, h = 0;
+	if (H::Draw->IsTransformed() && font.m_dwScaledFont && m_flLayoutScale > 0.0f)
+	{
+		I::MatSystemSurface->GetTextSize(font.m_dwScaledFont, wszText, w, h);
+		return static_cast<int>(std::lround(w / m_flLayoutScale));
+	}
+	I::MatSystemSurface->GetTextSize(font.m_dwFont, wszText, w, h);
+	return w;
+}
 
 bool CMenu::InputText(const char *szLabel, const char *szLabel2, std::string &strOutput, int nMaxLen)
 {
@@ -2048,7 +2102,7 @@ bool CMenu::InputText(const char *szLabel, const char *szLabel2, std::string &st
 		strUndo = strTemp;
 		nCaret = nAnchor = static_cast<int>(strTemp.size());
 	}
-	if (H::Input->IsPressed(VK_ESCAPE) || H::Input->IsPressed(VK_INSERT) || H::Input->IsPressed(VK_F3) || (H::Input->IsPressed(VK_PRIOR) && H::Input->IsDown(VK_SHIFT))) {
+	if (H::Input->IsPressed(VK_ESCAPE) || H::Input->IsPressed(VK_INSERT) || H::Input->IsPressed(VK_F3)) {
 		if (m_mapStates[&strOutput])
 			strTemp = strUndo;
 		m_mapStates[&strOutput] = false;
@@ -2071,9 +2125,7 @@ bool CMenu::InputText(const char *szLabel, const char *szLabel2, std::string &st
 		);
 
 		auto Measure = [&](const std::string &strLine) -> int {
-			int w_out = 0, h_out = 0;
-			I::MatSystemSurface->GetTextSize(H::Fonts->Get(EFonts::Menu).m_dwFont, Utils::ConvertUtf8ToWide(strLine).c_str(), w_out, h_out);
-			return w_out;
+			return TextWidth(Utils::ConvertUtf8ToWide(strLine).c_str());
 		};
 
 		if (nCaret > static_cast<int>(strTemp.size()))
@@ -2464,7 +2516,7 @@ bool CMenu::ColorPicker(const char* szLabel, Color_t& colVar)
 		m_mapStates[&colVar] = false;
 		m_bClickConsumed = true;
 	}
-	if (H::Input->IsPressed(VK_INSERT) || H::Input->IsPressed(VK_F3) || (H::Input->IsPressed(VK_PRIOR) && H::Input->IsDown(VK_SHIFT))) {
+	if (H::Input->IsPressed(VK_INSERT) || H::Input->IsPressed(VK_F3)) {
 		m_mapStates[&colVar] = false;
 		m_mapContextMenuStates[&colVar] = false;
 	}
@@ -2872,7 +2924,7 @@ void CMenu::MainWindow()
 		return;
 	m_nCursorX = CFG::Menu_Pos_X + CFG::Menu_Spacing_X;
 	m_nCursorY = CFG::Menu_Pos_Y + CFG::Menu_Drag_Bar_Height + CFG::Menu_Spacing_Y;
-	enum class EMainTabs { AIM, VISUALS, EXPLOITS, MISC, NAVBOT, PLAYERS, CONFIGS, SOUND, NETWORK, PACMAN, PLAYER_DETAILS };
+	enum class EMainTabs { AIM, VISUALS, EXPLOITS, MISC, NAVBOT, PLAYERS, CONFIGS, SOUND, NETWORK, PACMAN, PLAYER_DETAILS, TAG_OPTIONS, TAG_EDIT };
 	static EMainTabs MainTab = EMainTabs::AIM;
 	static int nSelectedPlayerIndex = -1;
 	static bool bPlayerSearchFocused = false;
@@ -3878,6 +3930,8 @@ void CMenu::MainWindow()
 	case EMainTabs::NETWORK: pszMainTabName = "NecroNet"; break;
 	case EMainTabs::PACMAN: pszMainTabName = "PacMan"; break;
 	case EMainTabs::PLAYER_DETAILS: pszMainTabName = "Players"; break;
+	case EMainTabs::TAG_OPTIONS: pszMainTabName = "Players"; break;
+	case EMainTabs::TAG_EDIT: pszMainTabName = "Players"; break;
 	default: break;
 	}
 	SetDescriptionContext(pszMainTabName, nullptr);
@@ -5176,12 +5230,7 @@ void CMenu::MainWindow()
 				ColorPicker("Teammate", CFG::Color_Teammate);
 				ColorPicker("Target", CFG::Color_Target);
 				ColorPicker("Invulnerable", CFG::Color_Invulnerable);
-				ColorPicker("Cheater", CFG::Color_Cheater);
-				ColorPicker("Targeted", CFG::Color_Targeted);
-				ColorPicker("Nigger", CFG::Color_Nigger);
-				ColorPicker("Retard Legit", CFG::Color_RetardLegit);
-				ColorPicker("Streamer", CFG::Color_Streamer);
-				ColorPicker("Follow Player", CFG::Color_FollowPlayer);
+				// tag colors are edited per tag on the Players tab (Tags button)
 				ColorPicker("F2P", CFG::Color_F2P);
 				ColorPicker("Invisible", CFG::Color_Invisible);
 				ColorPicker("Over Heal", CFG::Color_OverHeal);
@@ -5651,6 +5700,7 @@ void CMenu::MainWindow()
 			CheckBox("ComputeLightingOrigin Fix", CFG::Misc_ComputeLightingOrigin_Fix);
 			CheckBox("SetupBones Optimization", CFG::Misc_SetupBones_Optimization);
 			CheckBox("Ignore VAC", CFG::Misc_IgnoreVAC_Enabled);
+			CheckBox("-insecure bypass", CFG::Misc_InsecureBypass_Enabled);
 			{
 				static bool s_bWasAntiCheatEnabled = CFG::Misc_AntiCheat_Enabled;
 				static bool s_bWasIgnoreTickLimit = CFG::Misc_AntiCheat_IgnoreTickLimit;
@@ -5745,7 +5795,7 @@ void CMenu::MainWindow()
 			CheckBox("Fake Taunt", CFG::Misc_Fake_Taunt);
 		};
 		m_mapGroupBoxes["Misc_Auto"].m_fnRenderContent = [this]() {
-			CheckBox("Auto Casual Queue", CFG::Misc_Auto_Queue);
+			CheckBox("Auto Queue", CFG::Misc_Auto_Queue);
 			CheckBox("Auto F1", CFG::Misc_Auto_F1);
 			CheckBox("Auto F2", CFG::Misc_Auto_F2);
 			CheckBox("Auto Accept Items", CFG::Misc_Auto_Accept_Items);
@@ -5847,6 +5897,7 @@ void CMenu::MainWindow()
 			auto [col5, ord5] = LoadGroupBoxPosition(CFG::Menu_GroupBox_NavBot_AutoScope);
 			auto [col6, ord6] = LoadGroupBoxPosition(CFG::Menu_GroupBox_NavBot_Debug);
 			auto [col7, ord7] = LoadGroupBoxPosition(CFG::Menu_GroupBox_NavBot_Performance);
+			auto [col8, ord8] = LoadGroupBoxPosition(CFG::Menu_GroupBox_NavBot_Queue);
 			RegisterGroupBox("NavBot", "General", col1, ord1, 150, EGroupBoxSize::BIG);
 			RegisterGroupBox("NavBot", "Movement", col2, ord2, 150, EGroupBoxSize::SMALL);
 			RegisterGroupBox("NavBot", "Behavior", col3, ord3, 150, EGroupBoxSize::BIG);
@@ -5854,6 +5905,7 @@ void CMenu::MainWindow()
 			RegisterGroupBox("NavBot", "Auto Scope", col5, ord5, 150, EGroupBoxSize::MEDIUM);
 			RegisterGroupBox("NavBot", "Debug", col6, ord6, 150, EGroupBoxSize::SMALL);
 			RegisterGroupBox("NavBot", "EXTREME Perf", col7, ord7, 150, EGroupBoxSize::VERY_BIG);
+			RegisterGroupBox("NavBot", "Queue", col8, ord8, 150, EGroupBoxSize::SMALL);
 			bNavBotInitialized = true;
 		}
 		{
@@ -5864,6 +5916,7 @@ void CMenu::MainWindow()
 			auto [col5, ord5] = LoadGroupBoxPosition(CFG::Menu_GroupBox_NavBot_AutoScope);
 			auto [col6, ord6] = LoadGroupBoxPosition(CFG::Menu_GroupBox_NavBot_Debug);
 			auto [col7, ord7] = LoadGroupBoxPosition(CFG::Menu_GroupBox_NavBot_Performance);
+			auto [col8, ord8] = LoadGroupBoxPosition(CFG::Menu_GroupBox_NavBot_Queue);
 			if (m_mapGroupBoxes.find("NavBot_General") != m_mapGroupBoxes.end()) {
 				m_mapGroupBoxes["NavBot_General"].m_nColumn = col1;
 				m_mapGroupBoxes["NavBot_General"].m_nOrderInColumn = ord1;
@@ -5892,7 +5945,18 @@ void CMenu::MainWindow()
 				m_mapGroupBoxes["NavBot_EXTREME Perf"].m_nColumn = col7;
 				m_mapGroupBoxes["NavBot_EXTREME Perf"].m_nOrderInColumn = ord7;
 			}
+			if (m_mapGroupBoxes.find("NavBot_Queue") != m_mapGroupBoxes.end()) {
+				m_mapGroupBoxes["NavBot_Queue"].m_nColumn = col8;
+				m_mapGroupBoxes["NavBot_Queue"].m_nOrderInColumn = ord8;
+			}
 		}
+		m_mapGroupBoxes["NavBot_Queue"].m_fnRenderContent = [this]() {
+			CheckBox("Join Queue when kicked", CFG::NavBot_Queue_JoinOnKick);
+			CheckBox("Requeue If Kicked", CFG::NavBot_Queue_RequeueOnKick);
+			SliderFloat("Requeue Delay", CFG::NavBot_Queue_Delay, 0.0f, 60.0f, 1.0f, "%.0fs");
+			CheckBox("Leave If No Mesh", CFG::NavBot_Queue_AbandonNoNavmesh);
+			SliderInt("Min Players", CFG::NavBot_Queue_AbandonBelow, 0, 32, 1);
+		};
 		m_mapGroupBoxes["NavBot_General"].m_fnRenderContent = [this]() {
 			CheckBox("Enabled", CFG::NavBot_Enabled);
 			CheckBox("Auto Jump", CFG::NavBot_AutoJump);
@@ -6047,7 +6111,7 @@ void CMenu::MainWindow()
 			const bool bShowAvatars = I::SteamFriends && I::SteamUtils;
 			const int nAvatarSize = 24;
 			const int nRowHeight = nAvatarSize + CFG::Menu_Spacing_Y;
-			const int nPlayersPerPage = 20;
+			const int nPlayersPerPage = 19; // a full page ends above the Tags button at the bottom right
 			static std::string strSearchFilter = {};
 			static int nSearchCaret = 0;
 			static int nSearchAnchor = 0;
@@ -6105,8 +6169,7 @@ void CMenu::MainWindow()
 					if (nSearchAnchor > static_cast<int>(strSearchFilter.size()))
 						nSearchAnchor = static_cast<int>(strSearchFilter.size());
 					TextInputEdit(strSearchFilter, nSearchCaret, nSearchAnchor, 64);
-					int nTextWidth = 0, nTextHeight = 0;
-					I::MatSystemSurface->GetTextSize(H::Fonts->Get(EFonts::Menu).m_dwFont, Utils::ConvertUtf8ToWide(strSearchFilter.substr(0, static_cast<size_t>(nSearchCaret))).c_str(), nTextWidth, nTextHeight);
+					const int nTextWidth = TextWidth(Utils::ConvertUtf8ToWide(strSearchFilter.substr(0, static_cast<size_t>(nSearchCaret))).c_str());
 					int nCursorDrawX = m_nCursorX + 4 + nTextWidth;
 					if (nCursorDrawX > m_nCursorX + nInputWidth - 4)
 						nCursorDrawX = m_nCursorX + nInputWidth - 4;
@@ -6119,7 +6182,85 @@ void CMenu::MainWindow()
 					I::MatSystemSurface->GetTextSize(H::Fonts->Get(EFonts::Menu).m_dwFont, Utils::ConvertUtf8ToWide("Auto-tag votekickers").c_str(), nAutoTagTextW, nAutoTagTextH);
 					m_nCursorX = CFG::Menu_Pos_X + CFG::Menu_Width - nAutoTagTextW - CFG::Menu_CheckBox_Width - CFG::Menu_Spacing_X - 4;
 					m_nCursorY = by + 1;
+					const int nAutoTagX = m_nCursorX;
 					CheckBox("Auto-tag votekickers", CFG::Players_Auto_Tag_Votekickers);
+
+					// The tag votekickers get: a picker sitting left of the checkbox.
+					// Its open state lives in m_mapStates under the config var, like SelectSingle.
+					{
+						const auto &vecTags = F::Players->GetTags();
+						const int nFontTall = H::Fonts->Get(EFonts::Menu).m_nTall;
+						const int nBtnW = 110;
+						const int nBtnH = nFontTall + CFG::Menu_Spacing_Y - 1;
+						const int nBtnX = nAutoTagX - nBtnW - CFG::Menu_Spacing_X * 2;
+						const int nBtnY = by + 1;
+						const int nListRowH = nFontTall + CFG::Menu_Spacing_Y;
+						const bool bOpen = m_mapStates[&CFG::Players_Votekicker_Tag];
+						const int nListY = nBtnY + nBtnH + CFG::Menu_Spacing_Y;
+						const int nListH = static_cast<int>(vecTags.size()) * nListRowH + CFG::Menu_Spacing_Y * 2;
+						const Color_t clrA = CFG::Menu_Accent_Primary;
+
+						if (H::Input->IsPressed(VK_ESCAPE) || H::Input->IsPressed(VK_INSERT) || H::Input->IsPressed(VK_F3))
+							m_mapStates[&CFG::Players_Votekicker_Tag] = false;
+
+						if (bOpen)
+						{
+							H::LateRender->Rect(nBtnX, nListY, nBtnW, nListH, CFG::Menu_Background);
+							H::LateRender->OutlinedRect(nBtnX, nListY, nBtnW, nListH, clrA);
+
+							int nRowY = nListY + CFG::Menu_Spacing_Y;
+							for (int nSlot = 0; nSlot < static_cast<int>(vecTags.size()); nSlot++, nRowY += nListRowH)
+							{
+								const TagDef &tag = vecTags[static_cast<size_t>(nSlot)];
+								const bool bRowHovered = IsHoveredSimple(nBtnX, nRowY, nBtnW, nListRowH);
+								if (bRowHovered)
+									H::LateRender->Rect(nBtnX + 1, nRowY, nBtnW - 2, nListRowH, Color_t{ clrA.r, clrA.g, clrA.b, 60 });
+								H::LateRender->String(EFonts::Menu, nBtnX + nBtnW / 2, nRowY + nListRowH / 2 - 1, tag.Color, POS_CENTERXY, tag.Name.c_str(), ClipRegion_t{});
+
+								if (bRowHovered && H::Input->IsPressed(VK_LBUTTON) && !m_bClickConsumed)
+								{
+									CFG::Players_Votekicker_Tag = tag.Id;
+									MarkConfigChanged();
+									m_mapStates[&CFG::Players_Votekicker_Tag] = false;
+									m_bClickConsumed = true;
+								}
+							}
+
+							// a click anywhere else closes it
+							if (H::Input->IsPressed(VK_LBUTTON) && !m_bClickConsumed
+								&& !IsHoveredSimple(nBtnX, nListY, nBtnW, nListH)
+								&& !IsHoveredSimple(nBtnX, nBtnY, nBtnW, nBtnH))
+							{
+								m_mapStates[&CFG::Players_Votekicker_Tag] = false;
+								m_bClickConsumed = true;
+							}
+						}
+
+						// the button shows the current tag in its own color
+						const int nVotekickSlot = F::Players->GetVotekickerTag();
+						const TagDef *pVotekickTag = nVotekickSlot >= 0 ? &vecTags[static_cast<size_t>(nVotekickSlot)] : nullptr;
+						const bool bHovered = IsHovered(nBtnX, nBtnY, nBtnW, nBtnH, &CFG::Players_Votekicker_Tag);
+						TrackControl("Votekicker tag", &CFG::Players_Votekicker_Tag, 6, bHovered, "Click to choose which tag votekickers get.");
+						if (bHovered && H::Input->IsPressed(VK_LBUTTON) && !m_bClickConsumed)
+						{
+							m_mapStates[&CFG::Players_Votekicker_Tag] = !bOpen;
+							m_bClickConsumed = true;
+						}
+						H::Draw->Rect(nBtnX, nBtnY, nBtnW, nBtnH, Color_t{ clrA.r, clrA.g, clrA.b, bHovered ? static_cast<byte>(50) : static_cast<byte>(0) });
+						H::Draw->OutlinedRect(nBtnX, nBtnY, nBtnW, nBtnH, clrA);
+						H::Draw->StartClipping(nBtnX, nBtnY, nBtnW, nBtnH);
+						if (pVotekickTag)
+						{
+							const std::wstring sVotekickName = Utils::ConvertUtf8ToWide(pVotekickTag->Name);
+							H::Draw->String(H::Fonts->Get(EFonts::Menu), nBtnX + nBtnW / 2, nBtnY + nBtnH / 2 - 1, pVotekickTag->Color, POS_CENTERXY, sVotekickName.c_str());
+						}
+						else
+						{
+							// every tag was deleted, or the chosen one is gone
+							H::Draw->String(H::Fonts->Get(EFonts::Menu), nBtnX + nBtnW / 2, nBtnY + nBtnH / 2 - 1, CFG::Menu_Text_Inactive, POS_CENTERXY, L"Votekick tag");
+						}
+						H::Draw->EndClipping();
+					}
 					m_nCursorX = bx;
 					m_nCursorY = by + nInputHeight + CFG::Menu_Spacing_Y;
 				}
@@ -6183,9 +6324,10 @@ void CMenu::MainWindow()
 					continue;
 				const bool bIsLocal = (n == -1) || (n == I::EngineClient->GetLocalPlayer());
 				const uint32_t nFriendsId = bHaveInfo ? player_info.friendsID : NetLocalAccountId();
-				PlayerPriority custom_info{};
-				if (bHaveInfo)
-					F::Players->GetInfo(n, custom_info);
+				const PlayerTags *pPlayerTags = nullptr;
+				if (bHaveInfo && !bIsLocal)
+					pPlayerTags = F::Players->GetInfo(n);
+				const TagDef *pTopTag = pPlayerTags ? F::Players->GetTopTag(*pPlayerTags) : nullptr;
 				bool bIsF2P = H::Entities->IsF2P(n);
 				int nPartyIndex = H::Entities->GetPartyIndex(n);
 				auto bx{ m_nCursorX };
@@ -6199,20 +6341,8 @@ void CMenu::MainWindow()
 				Color_t nameColor = CFG::Menu_Text_Inactive;
 				if (bIsLocal)
 					nameColor = CFG::Color_Friend;
-				else if (custom_info.Ignored)
-					nameColor = CFG::Color_Friend;
-				else if (custom_info.Cheater)
-					nameColor = CFG::Color_Cheater;
-				else if (custom_info.Targeted)
-					nameColor = CFG::Color_Targeted;
-				else if (custom_info.Nigger)
-					nameColor = CFG::Color_Nigger;
-				else if (custom_info.RetardLegit)
-					nameColor = CFG::Color_RetardLegit;
-				else if (custom_info.Streamer)
-					nameColor = CFG::Color_Streamer;
-				else if (custom_info.FollowPlayer)
-					nameColor = CFG::Color_FollowPlayer;
+				else if (pTopTag)
+					nameColor = pTopTag->Color;
 				else if (pResource)
 				{
 					int nPlayerTeam = pResource->GetTeam(n);
@@ -6256,35 +6386,42 @@ void CMenu::MainWindow()
 				}
 				m_nCursorX += m_nLastButtonW + CFG::Menu_Spacing_X;
 				m_nCursorY = by + (nAvatarSize - H::Fonts->Get(EFonts::Menu).m_nTall - CFG::Menu_Spacing_Y) / 2;
-				if (!bIsLocal)
+				// One button per tag in the tag list; whatever doesn't fit the row is
+				// still on the player's detail page
 				{
-					if (playerListButton(L"ignored", 60, custom_info.Ignored ? CFG::Color_Friend : CFG::Menu_Text_Inactive, true))
+					const int nTagTextY = by + (nAvatarSize - H::Fonts->Get(EFonts::Menu).m_nTall - CFG::Menu_Spacing_Y) / 2;
+					const int nTagButtonH = H::Fonts->Get(EFonts::Menu).m_nTall + CFG::Menu_Spacing_Y - 1;
+					const int nTagButtonW = 60;
+					const int nTagStepX = nTagButtonW + CFG::Menu_Spacing_X * 3;
+					const int nTagLimitX = CFG::Menu_Pos_X + CFG::Menu_Width - CFG::Menu_Spacing_X * 2;
+					const int nReservedW = bRowAlert ? 45 + CFG::Menu_Spacing_X * 2 : 0;
+					const auto &vecTags = F::Players->GetTags();
+
+					if (bIsLocal)
 					{
-						F::Players->Mark(n, { !custom_info.Ignored, false, false, false, false, false, custom_info.FollowPlayer });
+						// you can't tag yourself - keep the column readable
+						TagButton(m_nCursorX, nTagTextY, nTagStepX, nTagButtonH, L"you", CFG::Color_Friend, "This row is you.");
+						m_nCursorX += nTagStepX;
 					}
-					m_nCursorX += m_nLastButtonW + CFG::Menu_Spacing_X;
-					m_nCursorY = by + (nAvatarSize - H::Fonts->Get(EFonts::Menu).m_nTall - CFG::Menu_Spacing_Y) / 2;
-					if (playerListButton(L"cheater", 60, custom_info.Cheater ? CFG::Color_Cheater : CFG::Menu_Text_Inactive, true))
+
+					for (int nSlot = 0; nSlot < static_cast<int>(vecTags.size()); nSlot++)
 					{
-						F::Players->Mark(n, { false, !custom_info.Cheater, false, false, false, false, custom_info.FollowPlayer });
+						if (m_nCursorX + nTagStepX + nReservedW > nTagLimitX)
+							break;
+
+						const TagDef &tag = vecTags[static_cast<size_t>(nSlot)];
+						const bool bHas = pPlayerTags && pPlayerTags->Has(nSlot);
+						const std::wstring sTagName = Utils::ConvertUtf8ToWide(tag.Name);
+						if (TagButton(m_nCursorX, nTagTextY, nTagStepX, nTagButtonH, sTagName, bHas ? tag.Color : CFG::Menu_Text_Inactive,
+							"Click to toggle this tag on the player. Rename, recolor, reorder or delete tags with the Tags button at the bottom right."))
+						{
+							F::Players->ToggleTag(n, nSlot);
+						}
+						m_nCursorX += nTagStepX;
 					}
-					m_nCursorX += m_nLastButtonW + CFG::Menu_Spacing_X;
-					m_nCursorY = by + (nAvatarSize - H::Fonts->Get(EFonts::Menu).m_nTall - CFG::Menu_Spacing_Y) / 2;
-					if (playerListButton(L"retard legit", 60, custom_info.RetardLegit ? CFG::Color_RetardLegit : CFG::Menu_Text_Inactive, true))
-					{
-						F::Players->Mark(n, { false, false, !custom_info.RetardLegit, false, false, false, custom_info.FollowPlayer });
-					}
-				}
-				else
-				{
-					playerListButton(L"you", 60, CFG::Color_Friend, true);
-					m_nCursorX += (m_nLastButtonW + CFG::Menu_Spacing_X) * 3;
-					m_nCursorY = by + (nAvatarSize - H::Fonts->Get(EFonts::Menu).m_nTall - CFG::Menu_Spacing_Y) / 2;
 				}
 				if (bRowAlert)
 				{
-					if (!bIsLocal)
-						m_nCursorX += m_nLastButtonW + CFG::Menu_Spacing_X;
 					m_nCursorY = by + (nAvatarSize - H::Fonts->Get(EFonts::Menu).m_nTall - CFG::Menu_Spacing_Y) / 2;
 					int alertW = 45;
 					int alertH = H::Fonts->Get(EFonts::Menu).m_nTall + CFG::Menu_Spacing_Y - 1;
@@ -6306,6 +6443,519 @@ void CMenu::MainWindow()
 				m_nCursorY = by;
 				m_nCursorY += nRowHeight;
 			}
+
+			// The tag editor, pinned to the bottom right of the tab - a full page
+			// of the list ends above it
+			{
+				const int nTagsButtonW = 80;
+				m_nCursorX = CFG::Menu_Pos_X + CFG::Menu_Width - nTagsButtonW - CFG::Menu_Spacing_X * 4;
+				m_nCursorY = CFG::Menu_Pos_Y + CFG::Menu_Height - 30 - CFG::Menu_Spacing_Y;
+				if (Button("Tags", false, nTagsButtonW))
+					MainTab = EMainTabs::TAG_OPTIONS;
+			}
+		}
+	}
+	// --- state shared by the tag list and the per-tag settings page ---
+	// the tag whose settings page is open, -1 for none
+	static int s_nEditSlot = -1;
+	// the settings page name box - follows the tag until the user types
+	static std::string s_strTagName = {};
+	static int s_nTagNameCaret = 0;
+	static int s_nTagNameAnchor = 0;
+	static bool s_bTagNameDirty = false;
+	// the settings page behavior dropdown, whose open state is keyed on this
+	// variable's address
+	static int s_nEditBehavior = 0;
+	// the settings page fake lag dodge dropdown, same state trick
+	static int s_nEditDodge = 0;
+	// which page of tags the list shows when they don't all fit on one
+	static int s_nTagPage = 0;
+	// the color picker keys its state by address, so every tag gets its own swatch
+	static std::map<int, Color_t> s_mapEditColors = {};
+	static Color_t s_clrNewTag = { 138, 43, 226, 255 };
+	// the X needs a second click within a few seconds, -1 while nobody is armed
+	static int s_nDeleteSlot = -1;
+	static float s_flDeleteUntil = 0.0f;
+
+	if (H::Input->IsPressed(VK_INSERT) || H::Input->IsPressed(VK_F3))
+	{
+		m_mapStates[&s_nEditBehavior] = false;
+		m_mapStates[&s_nEditDodge] = false;
+		m_mapStates[&s_strTagName] = false;
+		s_bTagNameDirty = false;
+		s_nDeleteSlot = -1;
+	}
+
+	if (MainTab == EMainTabs::TAG_OPTIONS)
+	{
+		if (Button("< Back to Players", false, 120))
+		{
+			for (auto &pair : s_mapEditColors)
+				m_mapStates[&pair.second] = false;
+			m_mapStates[&s_nEditBehavior] = false;
+			m_mapStates[&s_nEditDodge] = false;
+			s_bTagNameDirty = false;
+			s_nEditSlot = -1;
+			s_nTagPage = 0;
+			MainTab = EMainTabs::PLAYERS;
+		}
+		m_nCursorY += CFG::Menu_Spacing_Y * 2;
+
+		GroupBoxStart("Tags", 470);
+		{
+			const int nFontTall = H::Fonts->Get(EFonts::Menu).m_nTall;
+			const int nBtnH = nFontTall + CFG::Menu_Spacing_Y * 2;
+			const int nRowH = nBtnH + CFG::Menu_Spacing_Y * 2;
+			const int nStartX = m_nCursorX;
+			const int nNameW = 140;
+			const int nStepW = 18;
+			const int nPrioTextW = 34;
+			const int nRemoveW = 22;
+
+			// column headers, at the same x the rows use
+			{
+				const int nNameX = nStartX + CFG::Menu_ColorPicker_Preview_Width + CFG::Menu_Spacing_X * 3;
+				const int nPrioX = nNameX + nNameW + CFG::Menu_Spacing_X * 2;
+				H::Draw->String(H::Fonts->Get(EFonts::Menu), nNameX, m_nCursorY, CFG::Menu_Text_Inactive, POS_DEFAULT, "name (click to edit)");
+				H::Draw->String(H::Fonts->Get(EFonts::Menu), nPrioX + nStepW + nPrioTextW / 2, m_nCursorY, CFG::Menu_Text_Inactive, POS_CENTERX, "priority");
+			}
+			m_nCursorY += nFontTall + CFG::Menu_Spacing_Y;
+
+			const auto &vecTags = F::Players->GetTags();
+			const int nTagCount = static_cast<int>(vecTags.size());
+
+			// only so many rows fit between the header and the buttons at the bottom
+			// of the menu - everything past that waits on the next page
+			const int nListTop = m_nCursorY;
+			const int nListBottom = CFG::Menu_Pos_Y + CFG::Menu_Height - nRowH * 2 - CFG::Menu_Spacing_Y * 6;
+			int nRowsPerPage = (nListBottom - nListTop) / nRowH;
+			nRowsPerPage = (std::max)(nRowsPerPage, 1);
+			const int nTotalPages = (std::max)(1, (nTagCount + nRowsPerPage - 1) / nRowsPerPage);
+			s_nTagPage = (std::clamp)(s_nTagPage, 0, nTotalPages - 1);
+			const int nPageStart = s_nTagPage * nRowsPerPage;
+
+			for (int nSlot = nPageStart; nSlot < (std::min)(nPageStart + nRowsPerPage, nTagCount); nSlot++)
+			{
+				const TagDef &tag = vecTags[static_cast<size_t>(nSlot)];
+				const int nRowY = m_nCursorY;
+				int x = nStartX;
+
+				// --- color swatch ---
+				Color_t &clrEdit = s_mapEditColors[nSlot];
+				if (!m_mapStates[&clrEdit])
+					clrEdit = tag.Color; // follow the tag until the picker opens
+
+				m_nCursorX = x;
+				m_nCursorY = nRowY + (nBtnH - CFG::Menu_ColorPicker_Preview_Height) / 2;
+				ColorPicker("", clrEdit);
+				m_nCursorY = nRowY;
+
+				// the picker writes straight into the swatch - copy it back
+				if (clrEdit.r != tag.Color.r || clrEdit.g != tag.Color.g || clrEdit.b != tag.Color.b || clrEdit.a != tag.Color.a)
+				{
+					F::Players->SetTagColor(nSlot, clrEdit);
+					MarkConfigChanged();
+				}
+				x += CFG::Menu_ColorPicker_Preview_Width + CFG::Menu_Spacing_X * 3;
+
+				// --- name - click opens this tag's settings page ---
+				{
+					const std::wstring sTagName = Utils::ConvertUtf8ToWide(tag.Name);
+					if (TagButton(x, nRowY, nNameW, nBtnH, sTagName, tag.Color, "Opens this tag's settings page: name, behavior, effects, priority and delete."))
+					{
+						// nothing open here may follow the tag onto its settings page
+						for (auto &pair : s_mapEditColors)
+							m_mapStates[&pair.second] = false;
+						m_mapStates[&s_nEditBehavior] = false;
+						m_mapStates[&s_nEditDodge] = false;
+						m_mapStates[&s_strTagName] = false;
+						s_bTagNameDirty = false;
+						s_nDeleteSlot = -1;
+						s_nEditSlot = nSlot;
+						MainTab = EMainTabs::TAG_EDIT;
+					}
+				}
+				x += nNameW + CFG::Menu_Spacing_X * 2;
+
+				// --- priority (higher wins) ---
+				{
+					const std::string sPrio = std::to_string(tag.Priority);
+					if (TagButton(x, nRowY, nStepW, nBtnH, L"-", CFG::Menu_Text_Active, "Lower priority. When a player has several tags the highest one colors their name."))
+					{
+						F::Players->SetTagPriority(nSlot, tag.Priority - 10);
+						MarkConfigChanged();
+					}
+					int nPrioTextW_out = 0, nPrioTextH = 0;
+					I::MatSystemSurface->GetTextSize(H::Fonts->Get(EFonts::Menu).m_dwFont, Utils::ConvertUtf8ToWide(sPrio).c_str(), nPrioTextW_out, nPrioTextH);
+					H::Draw->String(H::Fonts->Get(EFonts::Menu), x + nStepW + nPrioTextW / 2, nRowY + nBtnH / 2 - 1, CFG::Menu_Text, POS_CENTERXY, sPrio.c_str());
+					if (TagButton(x + nStepW + nPrioTextW, nRowY, nStepW, nBtnH, L"+", CFG::Menu_Text_Active, "Raise priority. When a player has several tags the highest one colors their name."))
+					{
+						F::Players->SetTagPriority(nSlot, tag.Priority + 10);
+						MarkConfigChanged();
+					}
+				}
+				x += nStepW * 2 + nPrioTextW + CFG::Menu_Spacing_X * 2;
+
+				// --- delete (a second click confirms - a deleted custom tag can't come back) ---
+				{
+					const bool bArmed = s_nDeleteSlot == nSlot && I::GlobalVars->realtime < s_flDeleteUntil;
+					if (TagButton(x, nRowY, nRemoveW, nBtnH, bArmed ? L"?" : L"X", bArmed ? Color_t{ 253, 3, 11, 255 } : CFG::Color_Cheater,
+						"Deletes this tag. Players keep their other tags."))
+					{
+						if (!bArmed)
+						{
+							s_nDeleteSlot = nSlot;
+							s_flDeleteUntil = I::GlobalVars->realtime + 3.0f;
+							AddToast("Click X again to delete \"" + tag.Name + "\"");
+						}
+						else
+						{
+							// the rows below move up a slot, so no picker may stay open
+							for (auto &pair : s_mapEditColors)
+								m_mapStates[&pair.second] = false;
+							m_mapStates[&s_nEditBehavior] = false;
+							m_mapStates[&s_nEditDodge] = false;
+							s_bTagNameDirty = false;
+							s_nEditSlot = -1;
+							s_nDeleteSlot = -1;
+							F::Players->RemoveTag(nSlot);
+							MarkConfigChanged();
+							break; // the list shifted under us - redraw next frame
+						}
+					}
+				}
+
+				m_nCursorY += nRowH;
+			}
+
+			if (vecTags.empty())
+			{
+				H::Draw->String(H::Fonts->Get(EFonts::Menu), nStartX, m_nCursorY, CFG::Menu_Text_Inactive, POS_DEFAULT, "No tags. Add one below or restore the defaults.");
+				m_nCursorY += nFontTall + CFG::Menu_Spacing_Y * 2;
+			}
+
+			// page controls, only when the tags don't all fit on one page
+			if (nTotalPages > 1)
+			{
+				if (TagButton(nStartX, m_nCursorY, nStepW, nBtnH, L"<", CFG::Menu_Text_Active, "Previous page of tags."))
+				{
+					s_nTagPage--;
+					s_nDeleteSlot = -1;
+				}
+				const std::string sPage = std::to_string(s_nTagPage + 1) + " / " + std::to_string(nTotalPages);
+				H::Draw->String(H::Fonts->Get(EFonts::Menu), nStartX + nStepW + CFG::Menu_Spacing_X * 2, m_nCursorY + nBtnH / 2 - 1, CFG::Menu_Text, POS_CENTERY, sPage.c_str());
+				if (TagButton(nStartX + nStepW + CFG::Menu_Spacing_X * 2 + 50 + CFG::Menu_Spacing_X * 2, m_nCursorY, nStepW, nBtnH, L">", CFG::Menu_Text_Active, "Next page of tags."))
+				{
+					s_nTagPage++;
+					s_nDeleteSlot = -1;
+				}
+				m_nCursorY += nBtnH + CFG::Menu_Spacing_Y * 2;
+			}
+
+			m_nCursorX = nStartX;
+			const int nActionsY = m_nCursorY;
+			if (Button("+ Add Tag", false, 100))
+			{
+				if (F::Players->AddTag("New Tag", s_clrNewTag, ETagBehavior::Normal) < 0)
+					AddToast("Tag limit reached (64)");
+				else
+				{
+					// land on the page the new tag went to
+					s_nTagPage = nTagCount / nRowsPerPage;
+					MarkConfigChanged();
+				}
+			}
+			m_nCursorX += m_nLastButtonW + CFG::Menu_Spacing_X;
+			m_nCursorY = nActionsY;
+			if (Button("Restore Defaults", false, 110))
+			{
+				const int nRestored = F::Players->RestoreDefaultTags();
+				AddToast(nRestored > 0 ? std::to_string(nRestored) + " default tag(s) restored" : "All default tags are already there");
+				MarkConfigChanged();
+			}
+			// the buttons leave the cursor wherever the last one ended - put it back
+			// where the box starts, or GroupBoxEnd draws the frame off its corner
+			m_nCursorX = nStartX;
+		}
+		GroupBoxEnd();
+	}
+	if (MainTab == EMainTabs::TAG_EDIT)
+	{
+		const auto &vecTags = F::Players->GetTags();
+		if (s_nEditSlot < 0 || s_nEditSlot >= static_cast<int>(vecTags.size()))
+		{
+			// the tag is gone - fall back to the list
+			s_nEditSlot = -1;
+			s_bTagNameDirty = false;
+			m_mapStates[&s_strTagName] = false;
+			m_mapStates[&s_nEditBehavior] = false;
+			m_mapStates[&s_nEditDodge] = false;
+			MainTab = EMainTabs::TAG_OPTIONS;
+		}
+		else
+		{
+			// taken once, right after the bounds check above. The back button clears
+			// s_nEditSlot while this page keeps drawing for the rest of the frame, so
+			// nothing below may look the slot up again - it would come back null
+			TagDef *pEdit = F::Players->GetTag(s_nEditSlot);
+			const TagDef &tag = *pEdit;
+			const int nFontTall = H::Fonts->Get(EFonts::Menu).m_nTall;
+			const int nBtnH = nFontTall + CFG::Menu_Spacing_Y * 2;
+
+			if (Button("< Back to Tags", false, 120))
+			{
+				// keep a name that was typed but not applied yet
+				if (s_bTagNameDirty && !s_strTagName.empty() && s_strTagName != tag.Name)
+				{
+					F::Players->RenameTag(s_nEditSlot, s_strTagName);
+					MarkConfigChanged();
+				}
+				s_bTagNameDirty = false;
+				m_mapStates[&s_strTagName] = false;
+				for (auto &pair : s_mapEditColors)
+					m_mapStates[&pair.second] = false;
+				m_mapStates[&s_nEditBehavior] = false;
+				m_mapStates[&s_nEditDodge] = false;
+				s_nDeleteSlot = -1;
+				s_nEditSlot = -1;
+				MainTab = EMainTabs::TAG_OPTIONS;
+			}
+			m_nCursorY += CFG::Menu_Spacing_Y * 2;
+
+			GroupBoxStart("Tag Settings", 470);
+			{
+				const int nStartX = m_nCursorX;
+				// escape reverts the name unless a color picker is open and wants it first
+				const bool bPickerBusy = [&]() {
+					for (auto &pair : s_mapEditColors)
+					{
+						if (m_mapStates[&pair.second] || m_mapContextMenuStates[&pair.second])
+							return true;
+					}
+					return false;
+				}();
+
+				// --- name - clicking the box opens it for typing, enter applies, escape reverts ---
+				{
+					H::Draw->String(H::Fonts->Get(EFonts::Menu), nStartX, m_nCursorY, CFG::Menu_Text_Inactive, POS_DEFAULT, "name");
+					m_nCursorY += nFontTall + CFG::Menu_Spacing_Y;
+
+					const int nNameW = 200;
+					const int nNameX = nStartX + CFG::Menu_Spacing_X * 2;
+
+					// the closed box follows the tag - only editing writes into it
+					if (!m_mapStates[&s_strTagName])
+					{
+						s_strTagName = tag.Name;
+						s_nTagNameCaret = s_nTagNameAnchor = static_cast<int>(s_strTagName.size());
+					}
+
+					const bool bBoxHovered = IsHovered(nNameX, m_nCursorY, nNameW, nBtnH, &s_strTagName);
+					TrackControl("name", &s_strTagName, 5, bBoxHovered, "Click to edit the tag's name. Enter applies it, Esc reverts.");
+					if (!m_mapStates[&s_strTagName] && bBoxHovered && H::Input->IsPressed(VK_LBUTTON) && !m_bClickConsumed)
+					{
+						s_bTagNameDirty = false;
+						m_mapStates[&s_strTagName] = true;
+						m_bClickConsumed = true;
+					}
+
+					const bool bNameEdit = m_mapStates[&s_strTagName];
+					if (bNameEdit)
+					{
+						m_bWantTextInput = true;
+						TextInputEdit(s_strTagName, s_nTagNameCaret, s_nTagNameAnchor, 32);
+						if (s_strTagName != tag.Name)
+							s_bTagNameDirty = true;
+
+						if (H::Input->IsPressed(VK_RETURN))
+						{
+							if (s_bTagNameDirty && !s_strTagName.empty())
+							{
+								F::Players->RenameTag(s_nEditSlot, s_strTagName);
+								MarkConfigChanged();
+							}
+							s_bTagNameDirty = false;
+							m_mapStates[&s_strTagName] = false;
+						}
+						else if (H::Input->IsPressed(VK_ESCAPE) && !bPickerBusy)
+						{
+							s_bTagNameDirty = false; // revert to the tag's name
+							m_mapStates[&s_strTagName] = false;
+						}
+						else if (H::Input->IsPressed(VK_LBUTTON) && !bBoxHovered)
+						{
+							// clicked away - keep what was typed
+							if (s_bTagNameDirty && !s_strTagName.empty())
+							{
+								F::Players->RenameTag(s_nEditSlot, s_strTagName);
+								MarkConfigChanged();
+							}
+							s_bTagNameDirty = false;
+							m_mapStates[&s_strTagName] = false;
+						}
+					}
+
+					H::Draw->Rect(nNameX, m_nCursorY, nNameW, nBtnH, CFG::Menu_Background);
+					H::Draw->OutlinedRect(nNameX, m_nCursorY, nNameW, nBtnH, CFG::Menu_Accent_Primary);
+					H::Draw->StartClipping(nNameX + 1, m_nCursorY, nNameW - 2, nBtnH);
+					H::Draw->String(H::Fonts->Get(EFonts::Menu), nNameX + CFG::Menu_Spacing_X, m_nCursorY + nBtnH / 2 - 1,
+						bNameEdit ? CFG::Menu_Text_Active : CFG::Menu_Text, POS_CENTERY,
+						Utils::ConvertUtf8ToWide(s_strTagName).c_str());
+					if (bNameEdit && fmod(I::GlobalVars->realtime, 1.0f) < 0.5f)
+					{
+						// caret under the text typed so far (falls back to the box edge when off-screen)
+						const int nCaret = (std::clamp)(s_nTagNameCaret, 0, static_cast<int>(s_strTagName.size()));
+						const int nBeforeW = TextWidth(Utils::ConvertUtf8ToWide(s_strTagName.substr(0, static_cast<size_t>(nCaret))).c_str());
+						H::Draw->Line(nNameX + CFG::Menu_Spacing_X + nBeforeW, m_nCursorY + 2, nNameX + CFG::Menu_Spacing_X + nBeforeW, m_nCursorY + nBtnH - 2, CFG::Menu_Text_Active);
+					}
+					H::Draw->EndClipping();
+
+					m_nCursorY += nBtnH + CFG::Menu_Spacing_Y * 2;
+				}
+
+				// --- what the tag does - the behavior the game gives everyone carrying it ---
+				{
+					m_nCursorX = nStartX;
+					s_nEditBehavior = static_cast<int>(tag.Behavior);
+					SelectSingle("Behavior", s_nEditBehavior,
+						{
+							{ "Normal", static_cast<int>(ETagBehavior::Normal) },
+							{ "Ignored", static_cast<int>(ETagBehavior::Ignored) },
+							{ "Follow", static_cast<int>(ETagBehavior::Follow) },
+							{ "Cheater", static_cast<int>(ETagBehavior::Cheater) },
+							{ "Retard Legit", static_cast<int>(ETagBehavior::RetardLegit) },
+						});
+					if (s_nEditBehavior != static_cast<int>(tag.Behavior))
+					{
+						F::Players->SetTagBehavior(s_nEditSlot, static_cast<ETagBehavior>(s_nEditBehavior));
+						MarkConfigChanged();
+					}
+
+					NetDrawWrapped("The behavior presets the effect toggles below - every reaction stays editable per tag.", nStartX, m_nCursorY, m_nLastGroupBoxW - CFG::Menu_Spacing_X * 4, 2, CFG::Menu_Text);
+					m_nCursorY += (nFontTall + 2) * 2 + CFG::Menu_Spacing_Y * 2;
+				}
+
+				// --- effects - every reaction a tag can trigger, on or off per tag ---
+				{
+					m_nCursorX = nStartX;
+					H::Draw->String(H::Fonts->Get(EFonts::Menu), nStartX, m_nCursorY, CFG::Menu_Text_Inactive, POS_DEFAULT, "effects");
+					m_nCursorY += nFontTall + CFG::Menu_Spacing_Y;
+
+					// checkbox rows that explain themselves: describe before CheckBox
+					// tracks the control - the first call in a frame wins
+					auto EffectCheck = [&](const char *szLabel, bool &bVar, const char *szBody)
+					{
+						m_nCursorX = nStartX + CFG::Menu_Spacing_X * 2;
+						const int nRowW = CFG::Menu_CheckBox_Width + TextWidth(Utils::ConvertUtf8ToWide(szLabel).c_str()) + 1;
+						TrackControl(szLabel, &bVar, 0, IsHovered(m_nCursorX, m_nCursorY, nRowW, CFG::Menu_CheckBox_Height, &bVar), szBody);
+						if (CheckBox(szLabel, bVar))
+							F::Players->RefreshAll();
+					};
+
+					EffectCheck("Treat as friend", pEdit->Options.Friend,
+						"Counts them as a steam friend everywhere: the aimbot skips them, ESP paints them like one, and Auto Uber Pop and Anti-Backstab go easy on them.");
+					EffectCheck("NavBot follows", pEdit->Options.NavFollow,
+						"NavBot walks to this player and follows them while \"Follow Tagged\" is on in NavBot.");
+					EffectCheck("Aimbot marked", pEdit->Options.Marked,
+						"Priority target: the Ignore Untagged key only aims at marked players, the Auto Vaccinator counts them as a danger, and the Misc Auto F1 switch votes yes on them.");
+					EffectCheck("Auto F1 (vote yes)", pEdit->Options.VoteF1,
+						"Votes yes whenever a vote kick targets them, even with the Misc Auto F1 switch off. Never fires on party members or steam friends.");
+					EffectCheck("Auto F2 (vote no)", pEdit->Options.VoteF2,
+						"Votes no whenever a vote kick targets them, even with the Misc Auto F2 switch off.");
+					EffectCheck("Auto heal target", pEdit->Options.Heal,
+						"With Auto Heal on, the medigun may lock onto them. Turn off to never heal players carrying this tag.");
+
+					m_nCursorX = nStartX + CFG::Menu_Spacing_X * 2;
+					s_nEditDodge = pEdit->Options.FakeLagDodge;
+					TrackControl("Fake lag dodge", &s_nEditDodge, 6,
+						IsHovered(m_nCursorX, m_nCursorY + nFontTall + CFG::Menu_Spacing_Y, CFG::Menu_Select_Width, CFG::Menu_Select_Height, &s_nEditDodge),
+						"When they zoom a sniper: Cheater ramps fake lag up to 19-24 ticks, Legit widens the dodge box and uses 6-12 ticks. The level also drives the cheater/legit reactions in Auto Uber Pop and Anti-Backstab.",
+						"Click to open the options list.");
+					SelectSingle("Fake lag dodge", s_nEditDodge, { { "Off", 0 }, { "Legit", 1 }, { "Cheater", 2 } });
+					if (s_nEditDodge != pEdit->Options.FakeLagDodge)
+					{
+						pEdit->Options.FakeLagDodge = s_nEditDodge;
+						F::Players->RefreshAll();
+						MarkConfigChanged();
+					}
+				}
+
+				// --- priority (higher wins when a player carries several tags) ---
+				{
+					H::Draw->String(H::Fonts->Get(EFonts::Menu), nStartX, m_nCursorY, CFG::Menu_Text_Inactive, POS_DEFAULT, "priority");
+					m_nCursorY += nFontTall + CFG::Menu_Spacing_Y;
+					const int nStepW = 18;
+					const int nPrioTextW = 34;
+					const int nRowX = nStartX + CFG::Menu_Spacing_X * 2;
+					const std::string sPrio = std::to_string(tag.Priority);
+					if (TagButton(nRowX, m_nCursorY, nStepW, nBtnH, L"-", CFG::Menu_Text_Active, "Lower priority. When a player has several tags the highest one colors their name."))
+					{
+						F::Players->SetTagPriority(s_nEditSlot, tag.Priority - 10);
+						MarkConfigChanged();
+					}
+					H::Draw->String(H::Fonts->Get(EFonts::Menu), nRowX + nStepW + nPrioTextW / 2, m_nCursorY + nBtnH / 2 - 1, CFG::Menu_Text, POS_CENTERXY, sPrio.c_str());
+					if (TagButton(nRowX + nStepW + nPrioTextW, m_nCursorY, nStepW, nBtnH, L"+", CFG::Menu_Text_Active, "Raise priority. When a player has several tags the highest one colors their name."))
+					{
+						F::Players->SetTagPriority(s_nEditSlot, tag.Priority + 10);
+						MarkConfigChanged();
+					}
+					m_nCursorY += nBtnH + CFG::Menu_Spacing_Y * 2;
+				}
+
+				// --- color ---
+				{
+					H::Draw->String(H::Fonts->Get(EFonts::Menu), nStartX, m_nCursorY, CFG::Menu_Text_Inactive, POS_DEFAULT, "color");
+					m_nCursorY += nFontTall + CFG::Menu_Spacing_Y;
+					Color_t &clrEdit = s_mapEditColors[s_nEditSlot];
+					if (!m_mapStates[&clrEdit])
+						clrEdit = tag.Color; // follow the tag until the picker opens
+					m_nCursorX = nStartX + CFG::Menu_Spacing_X * 2;
+					ColorPicker("", clrEdit);
+					// the picker writes straight into the swatch - copy it back
+					if (clrEdit.r != tag.Color.r || clrEdit.g != tag.Color.g || clrEdit.b != tag.Color.b || clrEdit.a != tag.Color.a)
+					{
+						F::Players->SetTagColor(s_nEditSlot, clrEdit);
+						MarkConfigChanged();
+					}
+					m_nCursorY += CFG::Menu_Spacing_Y * 2;
+				}
+
+				// --- delete (a second click confirms - a deleted custom tag can't come back) ---
+				{
+					const bool bArmed = s_nDeleteSlot == s_nEditSlot && I::GlobalVars->realtime < s_flDeleteUntil;
+					if (TagButton(nStartX, m_nCursorY, 22, nBtnH, bArmed ? L"?" : L"X", bArmed ? Color_t{ 253, 3, 11, 255 } : CFG::Color_Cheater,
+						"Deletes this tag. Players keep their other tags."))
+					{
+						if (!bArmed)
+						{
+							s_nDeleteSlot = s_nEditSlot;
+							s_flDeleteUntil = I::GlobalVars->realtime + 3.0f;
+							AddToast("Click X again to delete \"" + tag.Name + "\"");
+						}
+						else
+						{
+							// the tag is gone, so nothing open here may outlive it
+							for (auto &pair : s_mapEditColors)
+								m_mapStates[&pair.second] = false;
+							m_mapStates[&s_nEditBehavior] = false;
+							m_mapStates[&s_nEditDodge] = false;
+							m_mapStates[&s_strTagName] = false;
+							s_bTagNameDirty = false;
+							s_nDeleteSlot = -1;
+							F::Players->RemoveTag(s_nEditSlot);
+							MarkConfigChanged();
+							s_nEditSlot = -1;
+							MainTab = EMainTabs::TAG_OPTIONS;
+						}
+					}
+					H::Draw->String(H::Fonts->Get(EFonts::Menu), nStartX + 22 + CFG::Menu_Spacing_X * 2, m_nCursorY + nBtnH / 2 - 1, CFG::Menu_Text, POS_CENTERY, "Delete this tag");
+					m_nCursorY += nBtnH + CFG::Menu_Spacing_Y * 2;
+				}
+
+				// the cursor must sit at the box start, or GroupBoxEnd draws the frame off its corner
+				m_nCursorX = nStartX;
+			}
+			GroupBoxEnd();
 		}
 	}
 	if (MainTab == EMainTabs::CONFIGS)
@@ -6657,17 +7307,8 @@ void CMenu::MainWindow()
 		{
 			const int nAvailW = (CFG::Menu_Pos_X + CFG::Menu_Width - 1) - m_nCursorX;
 			const int nAvailH = (CFG::Menu_Pos_Y + CFG::Menu_Height - 1) - m_nCursorY;
-			const bool bSnapGame = m_flLayoutScale >= 1.0f;
-			if (bSnapGame)
-			{
-				const int nGamePix = std::max(1, static_cast<int>(std::floor(m_flLayoutScale + 0.001f)));
-				H::Draw->PushTransform(static_cast<float>(m_nCursorX), static_cast<float>(m_nCursorY),
-					static_cast<float>(H::Draw->ScreenX(m_nCursorX)), static_cast<float>(H::Draw->ScreenY(m_nCursorY)),
-					static_cast<float>(nGamePix));
-			}
+			// draw at the menu's layout scale (already active) so the game fills the page like the rest of the UI
 			F::PacMan->Render(m_nCursorX, m_nCursorY, nAvailW, nAvailH);
-			if (bSnapGame)
-				H::Draw->PopTransform();
 		}
 		else
 		{
@@ -6723,9 +7364,7 @@ void CMenu::MainWindow()
 		const auto &fontChat = H::Fonts->Get(EFonts::NecroNet);
 		const int nChatLineH = fontChat.m_nTall + 4;
 		auto MeasureChatW = [&](const std::string &strText) -> int {
-			int w_out = 0, h_out = 0;
-			I::MatSystemSurface->GetTextSize(fontChat.m_dwFont, Utils::ConvertUtf8ToWide(strText).c_str(), w_out, h_out);
-			return w_out;
+			return TextWidth(Utils::ConvertUtf8ToWide(strText).c_str(), EFonts::NecroNet);
 		};
 		int anchor_x = m_nCursorX;
 		int anchor_y = m_nCursorY;
@@ -6781,7 +7420,7 @@ void CMenu::MainWindow()
 						m_nCursorY += nLineH;
 					}
 					H::Draw->StartClipping(m_nCursorX, m_nCursorY, m_nLastGroupBoxW, nLineH + 2);
-					NetDrawOutlined(m_nCursorX, m_nCursorY, CFG::Color_RetardLegit, "YOUR PASSWORD WILL BE SHARED");
+					NetDrawOutlined(m_nCursorX, m_nCursorY, Color_t{ 253, 3, 11, 255 }, "YOUR PASSWORD WILL BE SHARED");
 					H::Draw->EndClipping();
 					m_nCursorY += nLineH;
 					const int auth_x = m_nCursorX;
@@ -7727,9 +8366,10 @@ void CMenu::MainWindow()
 		}
 		const bool bIsLocalRow = bLocalOnlyDetails || (nSelectedPlayerIndex == I::EngineClient->GetLocalPlayer());
 		auto pResource = GetTFPlayerResource();
-		PlayerPriority custom_info{};
+		const PlayerTags *pPlayerTags = nullptr;
 		if (!bLocalOnlyDetails)
-			F::Players->GetInfo(nSelectedPlayerIndex, custom_info);
+			pPlayerTags = F::Players->GetInfo(nSelectedPlayerIndex);
+		const TagDef *pTopTag = pPlayerTags ? F::Players->GetTopTag(*pPlayerTags) : nullptr;
 		const int nLocalTeam = pResource ? pResource->GetTeam(I::EngineClient->GetLocalPlayer()) : 0;
 		const int nPlayerTeam = pResource ? pResource->GetTeam(nSelectedPlayerIndex) : 0;
 		const bool bIsTeammate = (nPlayerTeam == nLocalTeam);
@@ -7750,20 +8390,8 @@ void CMenu::MainWindow()
 		int nInfoX = nAvatarX + nLargeAvatarSize + CFG::Menu_Spacing_X * 2;
 		int nInfoY = nAvatarY;
 		Color_t nameColor = bIsTeammate ? CFG::Color_Teammate : CFG::Color_Enemy;
-		if (custom_info.Cheater)
-			nameColor = CFG::Color_Cheater;
-		else if (custom_info.Targeted)
-			nameColor = CFG::Color_Targeted;
-		else if (custom_info.Nigger)
-			nameColor = CFG::Color_Nigger;
-		else if (custom_info.Ignored)
-			nameColor = CFG::Color_Friend;
-		else if (custom_info.RetardLegit)
-			nameColor = CFG::Color_RetardLegit;
-		else if (custom_info.Streamer)
-			nameColor = CFG::Color_Streamer;
-		else if (custom_info.FollowPlayer)
-			nameColor = CFG::Color_FollowPlayer;
+		if (pTopTag)
+			nameColor = pTopTag->Color;
 		H::Draw->String(H::Fonts->Get(EFonts::Menu), nInfoX, nInfoY, nameColor, POS_DEFAULT, "%s", player_info.name);
 		nInfoY += H::Fonts->Get(EFonts::Menu).m_nTall + 2;
 		uint64_t steamID64 = static_cast<uint64_t>(player_info.friendsID) + 0x0110000100000000ULL;
@@ -7913,70 +8541,41 @@ void CMenu::MainWindow()
 		{
 			m_nCursorY += CFG::Menu_Spacing_Y;
 			int tagStartX = m_nCursorX;
-			int tagY = m_nCursorY;
-			if (playerListButton(L"ignored", 80, custom_info.Ignored ? CFG::Color_Friend : CFG::Menu_Text_Inactive, true))
-			{
-				if (!custom_info.Ignored)
-					F::Players->Mark(nSelectedPlayerIndex, { true, false, false, false, false, false, custom_info.FollowPlayer });
-				else
-					F::Players->Mark(nSelectedPlayerIndex, { false, false, false, false, false, false, custom_info.FollowPlayer });
-			}
-			m_nCursorX += m_nLastButtonW + CFG::Menu_Spacing_X;
-			m_nCursorY = tagY;
-			if (playerListButton(L"cheater", 80, custom_info.Cheater ? CFG::Color_Cheater : CFG::Menu_Text_Inactive, true))
-			{
-				if (!custom_info.Cheater)
-					F::Players->Mark(nSelectedPlayerIndex, { false, true, false, false, false, false, custom_info.FollowPlayer });
-				else
-					F::Players->Mark(nSelectedPlayerIndex, { false, false, false, false, false, false, custom_info.FollowPlayer });
-			}
-			m_nCursorX += m_nLastButtonW + CFG::Menu_Spacing_X;
-			m_nCursorY = tagY;
-			if (playerListButton(L"targeted", 80, custom_info.Targeted ? CFG::Color_Targeted : CFG::Menu_Text_Inactive, true))
-			{
-				if (!custom_info.Targeted)
-					F::Players->Mark(nSelectedPlayerIndex, { false, false, false, true, false, false, custom_info.FollowPlayer });
-				else
-					F::Players->Mark(nSelectedPlayerIndex, { false, false, false, false, false, false, custom_info.FollowPlayer });
-			}
-			m_nCursorX = tagStartX;
-			m_nCursorY = tagY + H::Fonts->Get(EFonts::Menu).m_nTall + CFG::Menu_Spacing_Y * 3;
-			int tagY2 = m_nCursorY;
-			if (playerListButton(L"retard legit", 80, custom_info.RetardLegit ? CFG::Color_RetardLegit : CFG::Menu_Text_Inactive, true))
-			{
-				if (!custom_info.RetardLegit)
-					F::Players->Mark(nSelectedPlayerIndex, { false, false, true, false, false, false, custom_info.FollowPlayer });
-				else
-					F::Players->Mark(nSelectedPlayerIndex, { false, false, false, false, false, false, custom_info.FollowPlayer });
-			}
-			m_nCursorX += m_nLastButtonW + CFG::Menu_Spacing_X;
-			m_nCursorY = tagY2;
-			if (playerListButton(L"streamer", 80, custom_info.Streamer ? CFG::Color_Streamer : CFG::Menu_Text_Inactive, true))
-			{
-				if (!custom_info.Streamer)
-					F::Players->Mark(nSelectedPlayerIndex, { false, false, false, false, true, false, custom_info.FollowPlayer });
-				else
-					F::Players->Mark(nSelectedPlayerIndex, { false, false, false, false, false, false, custom_info.FollowPlayer });
-			}
-			m_nCursorX += m_nLastButtonW + CFG::Menu_Spacing_X;
-			m_nCursorY = tagY2;
-			if (playerListButton(L"nigger", 80, custom_info.Nigger ? CFG::Color_Nigger : CFG::Menu_Text_Inactive, true))
-			{
-				if (!custom_info.Nigger)
-					F::Players->Mark(nSelectedPlayerIndex, { false, false, false, false, false, true, custom_info.FollowPlayer });
-				else
-					F::Players->Mark(nSelectedPlayerIndex, { false, false, false, false, false, false, custom_info.FollowPlayer });
-			}
-			m_nCursorX = tagStartX;
-			m_nCursorY = tagY2 + H::Fonts->Get(EFonts::Menu).m_nTall + CFG::Menu_Spacing_Y * 3;
-			int tagY3 = m_nCursorY;
-			if (playerListButton(L"follow player", 100, custom_info.FollowPlayer ? CFG::Color_FollowPlayer : CFG::Menu_Text_Inactive, true))
-			{
-				custom_info.FollowPlayer = !custom_info.FollowPlayer;
-				F::Players->Mark(nSelectedPlayerIndex, custom_info);
-			}
-			m_nCursorX = tagStartX;
-			m_nCursorY = tagY3 + H::Fonts->Get(EFonts::Menu).m_nTall + CFG::Menu_Spacing_Y * 2;
+				const int nTagBtnW = 80;
+				const int nTagBtnH = H::Fonts->Get(EFonts::Menu).m_nTall + CFG::Menu_Spacing_Y - 1;
+				const int nTagStepX = nTagBtnW + CFG::Menu_Spacing_X * 3;
+				const int nTagRowH = H::Fonts->Get(EFonts::Menu).m_nTall + CFG::Menu_Spacing_Y * 3;
+				const int nTagsPerRow = 3;
+				const auto &vecTags = F::Players->GetTags();
+
+				// one button per tag in the tag list, wrapping every third one
+				for (int nTagIndex = 0; nTagIndex < static_cast<int>(vecTags.size()); nTagIndex++)
+				{
+					const int nCol = nTagIndex % nTagsPerRow;
+					if (nCol == 0)
+					{
+						m_nCursorX = tagStartX;
+						m_nCursorY += (nTagIndex == 0) ? 0 : nTagRowH;
+					}
+
+					const TagDef &tag = vecTags[static_cast<size_t>(nTagIndex)];
+					const bool bHas = pPlayerTags && pPlayerTags->Has(nTagIndex);
+					const std::wstring sTagName = Utils::ConvertUtf8ToWide(tag.Name);
+					if (TagButton(m_nCursorX, m_nCursorY, nTagStepX, nTagBtnH, sTagName, bHas ? tag.Color : CFG::Menu_Text_Inactive,
+						"Click to toggle this tag on the player."))
+					{
+						F::Players->ToggleTag(nSelectedPlayerIndex, nTagIndex);
+					}
+					m_nCursorX += nTagStepX;
+				}
+
+				m_nCursorX = tagStartX;
+				m_nCursorY += (vecTags.empty() ? 0 : nTagRowH) + CFG::Menu_Spacing_Y;
+				if (vecTags.empty())
+				{
+					H::Draw->String(H::Fonts->Get(EFonts::Menu), m_nCursorX, m_nCursorY, CFG::Menu_Text_Inactive, POS_DEFAULT, "No tags yet - add some on the Players tab (Tags button)");
+					m_nCursorY += H::Fonts->Get(EFonts::Menu).m_nTall + CFG::Menu_Spacing_Y * 2;
+				}
 		}
 		GroupBoxEnd();
 		}
@@ -8296,7 +8895,7 @@ void CMenu::Run()
 		m_nColorPickerTextureId = I::MatSystemSurface->CreateNewTextureID(true);
 		I::MatSystemSurface->DrawSetTextureRGBAEx(m_nColorPickerTextureId, reinterpret_cast<const unsigned char *>(m_pGradient.get()), 200, 200, IMAGE_FORMAT_RGBA8888);
 	}
-	if (H::Input->IsPressed(VK_INSERT) || H::Input->IsPressed(VK_F3) || (H::Input->IsPressed(VK_PRIOR) && H::Input->IsDown(VK_SHIFT)))
+	if (H::Input->IsPressed(VK_INSERT) || H::Input->IsPressed(VK_F3))
 		I::MatSystemSurface->SetCursorAlwaysVisible(m_bOpen = !m_bOpen);
 	float currentTime = I::EngineClient->Time();
 	float deltaTime = currentTime - m_flLastFrameTime;

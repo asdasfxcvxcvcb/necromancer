@@ -480,6 +480,7 @@
     <ClCompile Include="src\App\Hooks\CL_CheckForPureServerWhitelist.cpp" />
     <ClCompile Include="src\App\Hooks\CL_ProcessConnectionlessPacket.cpp" />
     <ClCompile Include="src\App\Hooks\CL_SendConnectPacket.cpp" />
+    <ClCompile Include="src\App\Hooks\Host_IsSecureServerAllowed.cpp" />
     <ClCompile Include="src\App\Hooks\INetChannel_ProcessPacket.cpp" />
     <ClCompile Include="src\App\Hooks\CL_Move.cpp" />
     <ClCompile Include="src\App\Hooks\CMatchInviteNotification_OnTick.cpp" />

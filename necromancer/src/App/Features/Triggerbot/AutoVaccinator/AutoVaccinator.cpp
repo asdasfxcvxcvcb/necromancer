@@ -46,9 +46,8 @@ namespace
 
 	bool IsMarkedPlayer(C_BaseEntity* pEntity)
 	{
-		PlayerPriority priority{};
-		return pEntity && F::Players->GetInfo(pEntity->entindex(), priority)
-			&& (priority.Cheater || priority.RetardLegit || priority.Targeted || priority.Streamer || priority.Nigger);
+		// every cheater / retard-legit behaviour tag marks a player
+		return pEntity && F::Players->HasBehavior(pEntity->entindex(), TAG_PRIORITY);
 	}
 
 	bool MarkedEnemyAimingAt(C_TFPlayer* pTarget)

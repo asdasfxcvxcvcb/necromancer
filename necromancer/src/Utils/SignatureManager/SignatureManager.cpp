@@ -18,7 +18,17 @@ void CSignature::Initialize()
 {
 	m_dwVal = Memory::FindSignature(m_pszDLLName, m_pszSignature);
 
-	AssertCustom(m_dwVal, std::format("CSignature::Initialize() failed to initialize:\n  {}\n  {}\n  {}\n", m_pszName, m_pszDLLName, m_pszSignature).c_str());
+	if (!m_dwVal)
+	{
+		// The error says which module was actually scanned, so injecting into the wrong game is
+		// obvious from the error itself - the other Source engine games look just like TF2 to the
+		// load wait (their client.dll matches its probe) and then fail every signature after it
+		char szModule[MAX_PATH] = {};
+		if (const auto hMod = GetModuleHandleA(m_pszDLLName))
+			GetModuleFileNameA(hMod, szModule, MAX_PATH);
+
+		AssertCustom(m_dwVal, std::format("CSignature::Initialize() failed to initialize:\n  {}\n  {}\n  {}\n  scanned module: {}\n", m_pszName, m_pszDLLName, m_pszSignature, szModule[0] ? szModule : "<not loaded in this process>").c_str());
+	}
 
 	m_dwVal += m_nOffset;
 }

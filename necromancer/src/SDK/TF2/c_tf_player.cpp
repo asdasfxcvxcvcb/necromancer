@@ -8,9 +8,8 @@ bool C_TFPlayer::IsPlayerOnSteamFriendsList()
 
 	if (!result)
 	{
-		PlayerPriority info{};
-
-		return F::Players->GetInfo(entindex(), info) && info.Ignored;
+		// the friend option on a tag makes a stranger count as a friend everywhere
+		return F::Players->HasBehavior(entindex(), TAG_IGNORED);
 	}
 
 	return result;

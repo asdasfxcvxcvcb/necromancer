@@ -329,10 +329,13 @@ void CDraw::Polygon(int count, Vertex_t *vertices, Color_t clr)
 	}
 	thread_local std::vector<Vertex_t> vecTransformed;
 	vecTransformed.assign(vertices, vertices + count);
+	// map vertices in float space - snapping to whole design pixels first shears small
+	// shapes (a scaled Pac-Man lost his top and right side), so let the rasterizer round
+	const auto &t = GetTransform();
 	for (auto &v : vecTransformed)
 	{
-		v.m_Position.x = static_cast<float>(X(static_cast<int>(v.m_Position.x)));
-		v.m_Position.y = static_cast<float>(Y(static_cast<int>(v.m_Position.y)));
+		v.m_Position.x = t.m_flDestX + (v.m_Position.x - t.m_flSourceX) * t.m_flScaleX;
+		v.m_Position.y = t.m_flDestY + (v.m_Position.y - t.m_flSourceY) * t.m_flScaleY;
 	}
 	I::MatSystemSurface->DrawTexturedPolygon(count, vecTransformed.data());
 }

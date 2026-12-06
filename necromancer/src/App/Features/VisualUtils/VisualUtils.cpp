@@ -66,14 +66,13 @@ Color_t CVisualUtils::GetEntityColor(C_TFPlayer* pLocal, C_BaseEntity* pEntity)
 			return CFG::Color_Invisible;
 
 		bool bIsFriend = false;
-		PlayerPriority tPriority{};
-		bool bHasPriorityInfo = false;
+		const PlayerTags *pTags = nullptr;
 		if (pPlayer != pLocal)
 		{
 			bIsFriend = pPlayer->IsPlayerOnSteamFriendsList();
-			bHasPriorityInfo = F::Players->GetInfo(pPlayer->entindex(), tPriority);
+			pTags = F::Players->GetInfo(pPlayer->entindex());
 		}
-		return GetEntityColor(pLocal, pPlayer, bIsFriend, bHasPriorityInfo, tPriority);
+		return GetEntityColor(pLocal, pPlayer, bIsFriend, pTags);
 	}
 
 	if (pEntity == pLocal || IsEntityOwnedBy(pEntity, pLocal))
@@ -88,11 +87,8 @@ Color_t CVisualUtils::GetEntityColor(C_TFPlayer* pLocal, C_BaseEntity* pEntity)
 	return CFG::Color_Enemy;
 }
 
-// Player-specific variant taking the caller's cached friend/priority lookups.
-// bHasPriorityInfo=false must come with the caller's zero-initialized struct:
-// GetInfo leaves it untouched on failure, so this reproduces the lookup-failure
-// path of the C_BaseEntity overload exactly.
-Color_t CVisualUtils::GetEntityColor(C_TFPlayer* pLocal, C_TFPlayer* pPlayer, bool bIsFriend, bool bHasPriorityInfo, const PlayerPriority& tPriority)
+// Player-specific variant taking the caller's cached friend/tag lookups.
+Color_t CVisualUtils::GetEntityColor(C_TFPlayer* pLocal, C_TFPlayer* pPlayer, bool bIsFriend, const PlayerTags* pTags)
 {
 	if (!pLocal || !pPlayer)
 		return { 255, 255, 255, 255 };
@@ -106,22 +102,16 @@ Color_t CVisualUtils::GetEntityColor(C_TFPlayer* pLocal, C_TFPlayer* pPlayer, bo
 	if (pPlayer->IsInvisible())
 		return CFG::Color_Invisible;
 
+	// the highest priority tag wins over the friend color (ignored players are
+	// friends, but their own tag color says more)
+	if (pPlayer != pLocal && pTags)
+	{
+		if (const TagDef *pTop = F::Players->GetTopTag(*pTags))
+			return pTop->Color;
+	}
+
 	if (pPlayer != pLocal && bIsFriend)
 		return CFG::Color_Friend;
-
-	if (pPlayer != pLocal && bHasPriorityInfo)
-	{
-		if (tPriority.Cheater)
-			return CFG::Color_Cheater;
-		if (tPriority.Targeted)
-			return CFG::Color_Targeted;
-		if (tPriority.Nigger)
-			return CFG::Color_Nigger;
-		if (tPriority.RetardLegit)
-			return CFG::Color_RetardLegit;
-		if (tPriority.Streamer)
-			return CFG::Color_Streamer;
-	}
 
 	if (pPlayer == pLocal || IsEntityOwnedBy(pPlayer, pLocal))
 		return CFG::Color_Local;
@@ -150,9 +140,8 @@ Color_t CVisualUtils::GetEntityColorForOutlines(C_TFPlayer* pLocal, C_BaseEntity
 			!pPlayer->IsInvisible() &&
 			!pPlayer->IsPlayerOnSteamFriendsList())
 		{
-			// Check if not a tagged player (cheater/targeted/nigger/retardlegit/streamer)
-			PlayerPriority info{};
-			if (!F::Players->GetInfo(pPlayer->entindex(), info) || (!info.Cheater && !info.Targeted && !info.Nigger && !info.RetardLegit && !info.Streamer))
+			// Only apply to untagged players
+			if (!F::Players->HasBehavior(pPlayer->entindex(), TAG_NON_FOLLOW))
 			{
 				return GetHealthColor(pPlayer->m_iHealth(), pPlayer->GetMaxHealth());
 			}
@@ -181,9 +170,8 @@ Color_t CVisualUtils::GetEntityColorForMaterials(C_TFPlayer* pLocal, C_BaseEntit
 			!pPlayer->IsInvisible() &&
 			!pPlayer->IsPlayerOnSteamFriendsList())
 		{
-			// Check if not a tagged player (cheater/targeted/nigger/retardlegit/streamer)
-			PlayerPriority info{};
-			if (!F::Players->GetInfo(pPlayer->entindex(), info) || (!info.Cheater && !info.Targeted && !info.Nigger && !info.RetardLegit && !info.Streamer))
+			// Only apply to untagged players
+			if (!F::Players->HasBehavior(pPlayer->entindex(), TAG_NON_FOLLOW))
 			{
 				return GetHealthColor(pPlayer->m_iHealth(), pPlayer->GetMaxHealth());
 			}

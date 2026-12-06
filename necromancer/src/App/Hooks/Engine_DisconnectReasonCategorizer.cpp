@@ -1,5 +1,6 @@
 #include "../../SDK/SDK.h"
 #include "../Features/CFG.h"
+#include "../Features/AutoQueue/AutoQueue.h"
 
 #include <string>
 #include <algorithm>
@@ -10,6 +11,9 @@ MAKE_SIGNATURE(DisconnectReasonCategorizer, "engine.dll", "40 53 48 83 EC ? 83 B
 MAKE_HOOK(DisconnectReasonCategorizer, Signatures::DisconnectReasonCategorizer.Get(), void, __fastcall,
 	__int64 a1, const char* a2)
 {
+	// the queue feature (NavBot tab -> Queue) re-queues instead of retrying
+	F::AutoQueue->OnDisconnectReason(a2);
+
 	if (CFG::Misc_Auto_Rejoin_On_Kick && a2 && a2[0] != '\0')
 	{
 		std::string sReason(a2);

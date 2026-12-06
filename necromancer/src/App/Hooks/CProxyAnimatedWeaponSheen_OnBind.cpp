@@ -137,12 +137,7 @@ MAKE_HOOK(CProxyAnimatedWeaponSheen_OnBind, Signatures::CProxyAnimatedWeaponShee
 					const bool bIsSameTeam = pOwner->m_iTeamNum() == pLocal->m_iTeamNum();
 					auto pOwnerPlayer = pOwner->As<C_TFPlayer>();
 					const bool bIsFriend = pOwnerPlayer ? pOwnerPlayer->IsPlayerOnSteamFriendsList() : false;
-					bool bIsIgnored = false;
-					{
-						PlayerPriority info{};
-						if (F::Players->GetInfo(pOwner->entindex(), info))
-							bIsIgnored = info.Ignored;
-					}
+					const bool bIsIgnored = F::Players->HasBehavior(pOwner->entindex(), TAG_IGNORED);
 
 					bool bShouldOverride = false;
 

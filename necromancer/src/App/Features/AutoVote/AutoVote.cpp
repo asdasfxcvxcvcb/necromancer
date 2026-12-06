@@ -27,8 +27,7 @@ static bool IsIgnoredIndex(int iIndex)
 	if (!IsValidPlayerIndex(iIndex))
 		return false;
 
-	PlayerPriority priority{};
-	return F::Players->GetInfo(iIndex, priority) && priority.Ignored;
+	return F::Players->HasBehavior(iIndex, TAG_IGNORED);
 }
 
 static void AutoTagVoteCaller(int iCaller, int iTarget)
@@ -39,13 +38,14 @@ static void AutoTagVoteCaller(int iCaller, int iTarget)
 	if (iTarget != I::EngineClient->GetLocalPlayer() && !IsSteamFriendIndex(iTarget) && !IsIgnoredIndex(iTarget))
 		return;
 
-	PlayerPriority priority{};
-	F::Players->GetInfo(iCaller, priority);
-	if (priority.RetardLegit)
+	// whichever tag the user picked for votekickers (Players tab), do nothing when it was deleted
+	const int nTag = F::Players->GetVotekickerTag();
+	if (nTag < 0)
 		return;
 
-	priority.RetardLegit = true;
-	F::Players->Mark(iCaller, priority);
+	const PlayerTags *pCallerTags = F::Players->GetInfo(iCaller);
+	if (!pCallerTags || !pCallerTags->Has(nTag))
+		F::Players->ToggleTag(iCaller, nTag);
 }
 
 // Amalgam's AutoF1 basis: the TARGET is tagged as a cheater in the playerlist
@@ -54,11 +54,31 @@ static bool IsPrioritizedIndex(int iIndex)
 	if (!IsValidPlayerIndex(iIndex))
 		return false;
 
-	PlayerPriority priority{};
-	if (!F::Players->GetInfo(iIndex, priority))
-		return false;
+	return F::Players->HasBehavior(iIndex, TAG_PRIORITY);
+}
 
-	return priority.Cheater || priority.RetardLegit || priority.Targeted;
+// some tags vote on their own - they fire even with the global Auto F1/F2 off
+static bool AnyTagVoteOptions()
+{
+	for (const auto &tag : F::Players->GetTags())
+	{
+		if (tag.Options.VoteF1 || tag.Options.VoteF2)
+			return true;
+	}
+
+	return false;
+}
+
+// a vote's target index comes straight off the wire and can be 0 or past the
+// player slots, so it gets the same bounds check every other lookup here has
+static bool TagVotesNoIndex(int iIndex)
+{
+	return IsValidPlayerIndex(iIndex) && F::Players->HasBehavior(iIndex, TAG_VOTENO);
+}
+
+static bool TagVotesYesIndex(int iIndex)
+{
+	return IsValidPlayerIndex(iIndex) && F::Players->HasBehavior(iIndex, TAG_VOTEYES);
 }
 
 static bool IsPartyMemberIndex(int iIndex)
@@ -94,7 +114,7 @@ static bool CanRetryTarget(int iTarget)
 
 void CAutoVote::UserMessage(bf_read& msgData)
 {
-	if (!CFG::Misc_Auto_F1 && !CFG::Misc_Auto_F2 && !CFG::Players_Auto_Tag_Votekickers)
+	if (!CFG::Misc_Auto_F1 && !CFG::Misc_Auto_F2 && !CFG::Players_Auto_Tag_Votekickers && !AnyTagVoteOptions())
 		return;
 
 	const int nStartBit = msgData.GetNumBitsRead();
@@ -129,16 +149,19 @@ void CAutoVote::UserMessage(bf_read& msgData)
 			return;
 	}
 
-	if (CFG::Misc_Auto_F2 && (IsSteamFriendIndex(iTarget) || IsIgnoredIndex(iTarget) || IsPartyMemberIndex(iTarget)))
+	if ((CFG::Misc_Auto_F2 && (IsSteamFriendIndex(iTarget) || IsIgnoredIndex(iTarget) || IsPartyMemberIndex(iTarget)))
+		|| TagVotesNoIndex(iTarget))
 	{
 		FireVote(iVoteID, 2);
 		return;
 	}
 
 	// Auto F1 fires on prioritized (tagged) targets like Amalgam's
-	// AutoF1Priority, or when a steam friend called the vote. The old
-	// caller-only check almost never matched, which made F1 look broken.
-	if (CFG::Misc_Auto_F1 && (IsPrioritizedIndex(iTarget) || IsSteamFriendIndex(iCaller))
+	// AutoF1Priority, when a steam friend called the vote, or when the target's
+	// tag votes on its own. The old caller-only check almost never matched,
+	// which made F1 look broken.
+	if (((CFG::Misc_Auto_F1 && (IsPrioritizedIndex(iTarget) || IsSteamFriendIndex(iCaller)))
+		|| TagVotesYesIndex(iTarget))
 		&& !IsPartyMemberIndex(iTarget) && !IsSteamFriendIndex(iTarget))
 	{
 		FireVote(iVoteID, 1);
@@ -170,7 +193,7 @@ void CAutoVote::QueueVote(int iVoteID, int iOption, int iTarget, int iCaller)
 
 void CAutoVote::Tick()
 {
-	if (!I::EngineClient || !I::EngineClient->IsInGame() || (!CFG::Misc_Auto_F1 && !CFG::Misc_Auto_F2))
+	if (!I::EngineClient || !I::EngineClient->IsInGame() || (!CFG::Misc_Auto_F1 && !CFG::Misc_Auto_F2 && !AnyTagVoteOptions()))
 	{
 		m_vecQueue.clear();
 		m_vecFired.clear();
@@ -201,14 +224,16 @@ void CAutoVote::Tick()
 		// condition becomes true for this vote
 		if (entry.iOption == 0)
 		{
-			if (CFG::Misc_Auto_F2 && (IsSteamFriendIndex(entry.iTarget) || IsIgnoredIndex(entry.iTarget) || IsPartyMemberIndex(entry.iTarget)))
+			if ((CFG::Misc_Auto_F2 && (IsSteamFriendIndex(entry.iTarget) || IsIgnoredIndex(entry.iTarget) || IsPartyMemberIndex(entry.iTarget)))
+				|| TagVotesNoIndex(entry.iTarget))
 			{
 				FireVote(entry.iVoteID, 2);
 				m_vecQueue.erase(m_vecQueue.begin() + i);
 				continue;
 			}
 
-			if (CFG::Misc_Auto_F1 && (IsPrioritizedIndex(entry.iTarget) || IsSteamFriendIndex(entry.iCaller))
+			if (((CFG::Misc_Auto_F1 && (IsPrioritizedIndex(entry.iTarget) || IsSteamFriendIndex(entry.iCaller)))
+				|| TagVotesYesIndex(entry.iTarget))
 				&& !IsPartyMemberIndex(entry.iTarget) && !IsSteamFriendIndex(entry.iTarget))
 			{
 				FireVote(entry.iVoteID, 1);
@@ -221,8 +246,10 @@ void CAutoVote::Tick()
 		}
 
 		const bool bEligible = entry.iOption == 2
-			? (CFG::Misc_Auto_F2 && (IsSteamFriendIndex(entry.iTarget) || IsIgnoredIndex(entry.iTarget) || IsPartyMemberIndex(entry.iTarget)))
-			: (CFG::Misc_Auto_F1 && IsSteamFriendIndex(entry.iCaller));
+			? ((CFG::Misc_Auto_F2 && (IsSteamFriendIndex(entry.iTarget) || IsIgnoredIndex(entry.iTarget) || IsPartyMemberIndex(entry.iTarget)))
+				|| TagVotesNoIndex(entry.iTarget))
+			: ((CFG::Misc_Auto_F1 && IsSteamFriendIndex(entry.iCaller))
+				|| TagVotesYesIndex(entry.iTarget));
 
 		if (bEligible)
 		{

@@ -268,12 +268,7 @@ MAKE_HOOK(IVModelRender_DrawModelExecute, Memory::GetVFunc(I::ModelRender, 19), 
 							{
 								auto pOwnerPlayer = pOwner->As<C_TFPlayer>();
 								const bool bIsFriend = pOwnerPlayer ? pOwnerPlayer->IsPlayerOnSteamFriendsList() : false;
-								bool bIsIgnored = false;
-								{
-									PlayerPriority info{};
-									if (F::Players->GetInfo(pOwner->entindex(), info))
-										bIsIgnored = info.Ignored;
-								}
+								const bool bIsIgnored = F::Players->HasBehavior(pOwner->entindex(), TAG_IGNORED);
 
 								const bool bIsSameTeam = pOwner->m_iTeamNum() == pLocal->m_iTeamNum();
 								bool bShouldApply = false;

@@ -8,6 +8,7 @@
 #include <fstream>
 #include <iomanip>
 #include <filesystem>
+#include <functional>
 
 namespace Config
 {
@@ -20,6 +21,18 @@ namespace Config
 	};
 
 	inline std::vector<ConfigVarInitializer> vars{};
+
+	// A config section too complex for a single var (the tag list). Saved as one
+	// JSON node under m_name; the loader gets the whole config so it can also
+	// read keys written by older builds.
+	struct ConfigJsonBlock
+	{
+		const char *m_name{ nullptr };
+		std::function<nlohmann::json()> m_fnSave{};
+		std::function<void(const nlohmann::json &)> m_fnLoad{};
+	};
+
+	inline std::vector<ConfigJsonBlock> jsonBlocks{};
 
 	static void Save(const std::filesystem::path& path)
 	{
@@ -65,6 +78,12 @@ namespace Config
 			{
 				j[var.m_name] = *static_cast<std::string *>(var.m_ptr);
 			}
+		}
+
+		for (const auto &block : jsonBlocks)
+		{
+			if (block.m_fnSave)
+				j[block.m_name] = block.m_fnSave();
 		}
 
 		output_file << std::setw(4) << j;
@@ -125,6 +144,13 @@ namespace Config
 			}
 		}
 
+		// blocks run after the flat vars so they can override them
+		for (const auto &block : jsonBlocks)
+		{
+			if (block.m_fnLoad)
+				block.m_fnLoad(j);
+		}
+
 		input_file.close();
 	}
 }
@@ -145,6 +171,17 @@ namespace configvar_initializers\
 	inline auto var##_initializer = []()\
 	{\
 		Config::vars.push_back(Config::ConfigVarInitializer{#var, &var, typeid(var).hash_code(), true });\
+		return true;\
+	}();\
+}
+
+// A block of config that isn't a flat var (a list, a map...). saveFn returns the json for
+// #name, loadFn(const nlohmann::json &) receives it; blocks load after the flat vars.
+#define CFG_JSON_BLOCK(name, saveFn, loadFn) namespace configvar_initializers\
+{\
+	inline auto name##_block = []()\
+	{\
+		Config::jsonBlocks.push_back(Config::ConfigJsonBlock{#name, saveFn, loadFn});\
 		return true;\
 	}();\
 }

@@ -112,6 +112,13 @@ private:
 	bool SelectSingle(const char *szLabel, int &nVar, const std::vector<std::pair<const char *, int>> &vecSelects);
 	bool SelectMulti(const char *szLabel, std::vector<std::pair<const char *, bool &>> &vecSelects);
 	bool ColorPicker(const char *szLabel, Color_t &colVar);
+	// Self-placed text button for the tag controls, which lay their rows out by
+	// hand. Doesn't move the cursor; true on click.
+	bool TagButton(int x, int y, int w, int h, const std::wstring &sLabel, const Color_t &clr, const char *szTip);
+	// Width of a string in menu design units, using the same font the draw call
+	// picks - the scaled one while the layout transform is on. Measuring the
+	// plain font instead lands short and drifts carets into the letters.
+	int TextWidth(const wchar_t *wszText, EFonts eFont = EFonts::Menu) const;
 	void GroupBoxStart(const char *szLabel, int nWidth);
 	void GroupBoxEnd();
 

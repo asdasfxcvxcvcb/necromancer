@@ -164,16 +164,9 @@ bool CAimbotGlobal::ShouldIgnore(C_BaseEntity* pTarget, C_TFPlayer* pLocal, C_TF
                 return true;
         }
 
-        // Friends/Ignored players (using SEOwnedDE's player list system)
-        if (CFG::Aimbot_Ignore_Friends)
-        {
-            PlayerPriority priority{};
-            if (F::Players->GetInfo(pPlayer->entindex(), priority))
-            {
-                if (priority.Ignored)
-                    return true;
-            }
-        }
+        // Friends/Ignored players (the "ignored" tag makes a stranger count as a friend)
+        if (CFG::Aimbot_Ignore_Friends && F::Players->HasBehavior(pPlayer->entindex(), TAG_IGNORED))
+            return true;
     }
 
     return false;

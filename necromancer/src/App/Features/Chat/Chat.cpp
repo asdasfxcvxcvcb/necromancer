@@ -157,12 +157,8 @@ void OnKill(const char* victimName, int victimEntIndex)
 	// Check if tagged only is enabled
 	if (CFG::Misc_Chat_Killsay_Tagged_Only && victimEntIndex > 0)
 	{
-		PlayerPriority priority = {};
-		if (!F::Players->GetInfo(victimEntIndex, priority))
-			return; // Not tagged, skip
-
-		// Check if player has any tag (Cheater, RetardLegit, or Ignored)
-		if (!priority.Cheater && !priority.RetardLegit && !priority.Ignored)
+		// Only trash-talk tagged players (any tag)
+		if (!F::Players->HasBehavior(victimEntIndex, TAG_ANY))
 			return; // Not tagged, skip
 	}
 

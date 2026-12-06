@@ -215,15 +215,14 @@ EFakeLagThreatType CFakeLag::CheckSniperThreat(C_TFPlayer* pLocal, int& outMinTi
 		if (!bZoomed)
 			continue;
 
-		// Get player tag info
-		PlayerPriority pInfo{};
-		const bool bHasTag = F::Players->GetInfo(pEnemy->entindex(), pInfo);
+		// Get player tag info - the dodge level is a per-tag option (tag settings page)
+		const PlayerTags *pInfo = F::Players->GetInfo(pEnemy->entindex());
+		const int nDodge = pInfo ? pInfo->Dodge : 0;
 
 		// Determine threat type based on tag
-		// Targeted and Nigger have same priority as Cheater
-		if (bHasTag && (pInfo.Cheater || pInfo.Targeted || pInfo.Nigger))
+		if (nDodge == 2)
 		{
-			// CHEATER/TARGETED/NIGGER TAG: 19-24 ticks, no sightline distance check needed
+			// CHEATER-DODGE TAGS (cheater, targeted...): 19-24 ticks, no sightline distance check needed
 			if (eHighestThreat != EFakeLagThreatType::Cheater)
 			{
 				eHighestThreat = EFakeLagThreatType::Cheater;
@@ -234,8 +233,8 @@ EFakeLagThreatType CFakeLag::CheckSniperThreat(C_TFPlayer* pLocal, int& outMinTi
 		}
 
 		// Calculate OBB bounds based on tag type
-		// Streamer has same priority as RetardLegit
-		const float flDistMult = (bHasTag && (pInfo.RetardLegit || pInfo.Streamer)) ? 2.0f : 1.0f;
+		// legit-dodge tags (retard legit, streamer) get a wider box
+		const float flDistMult = nDodge == 1 ? 2.0f : 1.0f;
 		
 		Vec3 vMins = vLocalMins;
 		Vec3 vMaxs = vLocalMaxs;
@@ -263,10 +262,9 @@ EFakeLagThreatType CFakeLag::CheckSniperThreat(C_TFPlayer* pLocal, int& outMinTi
 		if (trace.fraction < 1.0f)
 			continue;
 
-		// Streamer has same priority as RetardLegit
-		if (bHasTag && (pInfo.RetardLegit || pInfo.Streamer))
+		if (nDodge == 1)
 		{
-			// RETARD LEGIT/STREAMER TAG: 6-12 ticks
+			// LEGIT-DODGE TAGS (retard legit, streamer): 6-12 ticks
 			if (eHighestThreat != EFakeLagThreatType::Cheater)
 			{
 				eHighestThreat = EFakeLagThreatType::RetardLegit;
@@ -276,7 +274,7 @@ EFakeLagThreatType CFakeLag::CheckSniperThreat(C_TFPlayer* pLocal, int& outMinTi
 		}
 		else if (eHighestThreat == EFakeLagThreatType::None)
 		{
-			// NO TAG: 4-7 ticks
+			// NO DODGE TAG: 4-7 ticks
 			eHighestThreat = EFakeLagThreatType::NoTag;
 			nHighestMinTicks = 4;
 			nHighestMaxTicks = 7;

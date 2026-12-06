@@ -301,16 +301,11 @@ void COutlines::RunModels()
 			if (bIgnoreFriends && bIsFriend)
 				continue;
 
-			// Check if player is tagged (Cheater/RetardLegit/Ignored/Targeted/Streamer/Nigger)
+			// Check if player is tagged (any tag other than a pure follow one)
+			const bool bIsIgnoredTag = F::Players->HasBehavior(pPlayer->entindex(), TAG_IGNORED);
 			bool bIsTagged = false;
-			bool bIsIgnoredTag = false;
-			PlayerPriority playerPriority = {};
-			if (F::Players->GetInfo(pPlayer->entindex(), playerPriority))
-			{
-				bIsIgnoredTag = playerPriority.Ignored;
-				if (!bIgnoreTagged || bFriendTeammates)
-					bIsTagged = playerPriority.Cheater || playerPriority.RetardLegit || playerPriority.Ignored || playerPriority.Targeted || playerPriority.Streamer || playerPriority.Nigger;
-			}
+			if (!bIgnoreTagged || bFriendTeammates)
+				bIsTagged = F::Players->HasBehavior(pPlayer->entindex(), TAG_NON_FOLLOW);
 
 			// Check if this is a tagged teammate that should be ignored
 			const int nPlayerTeam = pPlayer->m_iTeamNum();

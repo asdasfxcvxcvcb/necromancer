@@ -1061,7 +1061,8 @@ void CMisc::AutoMedigun(CUserCmd* cmd)
 
 	if (bBeamAttached
 		&& pCurrentHealPlayer->GetCenter().DistTo(local->GetShootPos()) <= FL_STICK_RANGE
-		&& (!CFG::AutoHeal_Friends_Only || isFriend(pCurrentHealPlayer)))
+		&& (!CFG::AutoHeal_Friends_Only || isFriend(pCurrentHealPlayer))
+		&& !F::Players->HasBehavior(pCurrentHealPlayer->entindex(), TAG_NOHEAL))
 	{
 		pGoal = pCurrentHealPlayer;
 		flThreshold = getHealthPercent(pCurrentHealPlayer) - 0.02f;
@@ -1092,6 +1093,10 @@ void CMisc::AutoMedigun(CUserCmd* cmd)
 			continue;
 
 		if (CFG::AutoHeal_Friends_Only && !isFriend(pl))
+			continue;
+
+		// a tag can refuse being healed (tag settings page)
+		if (F::Players->HasBehavior(pl->entindex(), TAG_NOHEAL))
 			continue;
 
 		const float flPercent = getHealthPercent(pl);
@@ -1956,12 +1961,11 @@ void CMisc::TradeSpamRun()
 			if (H::Entities->GetPartyIndex(i) == 1)
 				continue;
 
+			// tagged players only - but never "ignored" ones, they count as friends
 			if (CFG::Misc_Trade_Spam_Tagged_Only)
 			{
-				PlayerPriority priority{};
-				if (!F::Players->GetInfo(i, priority))
-					continue;
-				if (!priority.Cheater && !priority.RetardLegit && !priority.Targeted)
+				const PlayerTags *pTags = F::Players->GetInfo(i);
+				if (!pTags || (pTags->Flags & (TAG_NON_FOLLOW | TAG_IGNORED)) != TAG_NON_FOLLOW)
 					continue;
 			}
 

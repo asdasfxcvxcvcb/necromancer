@@ -2402,8 +2402,7 @@ bool CNavBot::HasTaggedTarget(C_TFPlayer* pLocal)
 		if (!pPlayer || pPlayer == pLocal || !pPlayer->IsAlive())
 			continue;
 
-		PlayerPriority info{};
-		if (F::Players->GetInfo(i, info) && info.FollowPlayer)
+		if (F::Players->HasBehavior(i, TAG_FOLLOW))
 			return true;
 	}
 	return false;
@@ -5255,9 +5254,8 @@ bool CNavBot::FollowTaggedPlayer(C_TFPlayer* pLocal)
 		if (!pPlayer || pPlayer == pLocal || !pPlayer->IsAlive())
 			continue;
 
-		// Check if this player has the FollowPlayer tag
-		PlayerPriority info{};
-		if (!F::Players->GetInfo(i, info) || !info.FollowPlayer)
+		// Check if this player has a follow-behaviour tag
+		if (!F::Players->HasBehavior(i, TAG_FOLLOW))
 			continue;
 
 		Vec3 vPlayerPos = pPlayer->m_vecOrigin();

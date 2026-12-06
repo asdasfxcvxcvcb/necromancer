@@ -117,23 +117,13 @@ MAKE_HOOK(CBaseHudChatLine_InsertAndColorizeText, Signatures::CBaseHudChatLine_I
 				cColor = CFG::Color_Friend.toHexStr();
 			}
 
-			PlayerPriority pi{};
-			if (F::Players->GetInfo(clientIndex, pi))
+			// the highest priority tag overrides the friend label, in its own color
+			if (const PlayerTags *pTags = F::Players->GetInfo(clientIndex))
 			{
-				if (pi.Cheater)
+				if (const TagDef *pTopTag = F::Players->GetTopTag(*pTags))
 				{
-					sTag = "Cheater";
-					cColor = CFG::Color_Cheater.toHexStr();
-				}
-				else if (pi.RetardLegit)
-				{
-					sTag = "Retard Legit";
-					cColor = CFG::Color_RetardLegit.toHexStr();
-				}
-				else if (pi.Ignored)
-				{
-					sTag = "Ignored";
-					cColor = CFG::Color_Friend.toHexStr();
+					sTag = pTopTag->Name;
+					cColor = Color_t{ pTopTag->Color }.toHexStr();
 				}
 			}
 		}
