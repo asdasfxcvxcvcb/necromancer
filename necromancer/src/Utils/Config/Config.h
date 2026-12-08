@@ -34,8 +34,18 @@ namespace Config
 
 	inline std::vector<ConfigJsonBlock> jsonBlocks{};
 
+	// Set by the Binds feature: a config save must never write an active bind's
+	// override value over the user's own setting, so the overrides are restored
+	// right before writing; after a load the old override snapshots are stale
+	// and get dropped.
+	inline std::function<void()> fnRestoreOverrides{};
+	inline std::function<void()> fnOnConfigLoaded{};
+
 	static void Save(const std::filesystem::path& path)
 	{
+		if (fnRestoreOverrides)
+			fnRestoreOverrides();
+
 		std::ofstream output_file(path);
 
 		if (!output_file.is_open())
@@ -150,6 +160,9 @@ namespace Config
 			if (block.m_fnLoad)
 				block.m_fnLoad(j);
 		}
+
+		if (fnOnConfigLoaded)
+			fnOnConfigLoaded();
 
 		input_file.close();
 	}

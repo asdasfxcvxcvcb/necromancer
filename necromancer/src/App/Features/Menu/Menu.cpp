@@ -4,6 +4,7 @@
 #include "../FakeAngle/FakeAngle.h"
 #include "../VisualUtils/VisualUtils.h"
 #include "../Players/Players.h"
+#include "../Binds/Binds.h"
 #include "../Materials/Materials.h"
 #include "../Outlines/Outlines.h"
 #include "../PacMan/PacMan.h"
@@ -1227,6 +1228,18 @@ static const std::unordered_map<std::string, const char *> &GetTextDescMap()
 		{ "b:Configs||Lock All", "Re-locks every TF2 achievement (asks for confirmation)." },
 		{ "b:Configs||View Config Folder", "Opens the folder your config files live in." },
 		{ "b:Configs||Unbind All Keys", "Clears every feature keybind at once." },
+		{ "b:Configs||Binds", "Opens the variable binds editor: override any config var with hold, toggle or double click." },
+		{ "b:Configs||< Back to Configs", "Returns to the config files." },
+		{ "b:Configs||+ Add Bind", "Creates a new bind and selects it for the top editor." },
+		{ "b:Configs||Delete Bind", "Deletes the selected bind." },
+		{ "b:Configs||on", "Enables or disables this bind." },
+		{ "b:Configs||off", "Enables or disables this bind." },
+		{ "b:Configs||edit", "Puts the menu in bind editing: everything you change on any tab is stored in the bind until you press Save." },
+		{ "b:Configs||del", "Deletes this bind." },
+		{ "b:Configs||Save", "Ends bind editing and keeps the values recorded so far." },
+		{ "b:Configs||Cancel", "Stops bind editing and puts the bind's settings back to how they were when editing started." },
+		{ "b:Configs||Binds Window", "Shows or hides the draggable window that lists your enabled binds." },
+		{ "b:Configs||Show in Binds Window", "Shows or hides this bind in the draggable binds window." },
 		{ "b:Players||Check Sourcebans", "Searches public Sourcebans databases for previous bans on this Steam ID." },
 		{ "b:Players||Load Database", "Downloads the shared cheater database used for the FOUND IN DATABASE warning." },
 		{ "b:Players||Open Steam Profile", "Opens this player's Steam profile in your browser." },
@@ -1515,6 +1528,10 @@ void CMenu::GroupBoxEnd()
 }
 bool CMenu::CheckBox(const char *szLabel, bool &bVar)
 {
+	// bind editing: while a bind is edited the box shows its override and the
+	// change is recorded into the bind (see CBinds::EditBegin)
+	CBinds::VarSnapshot_t tBindBase;
+	const bool bBindCapture = F::Binds->EditBegin(&bVar, typeid(bool).hash_code(), tBindBase);
 	bool bCallback = false;
 	int x = m_nCursorX;
 	int y = m_nCursorY;
@@ -1577,11 +1594,21 @@ bool CMenu::CheckBox(const char *szLabel, bool &bVar)
 		POS_CENTERY,
 		szLabel
 	);
+	// bind editing: like Amalgam, widgets that are not part of the bind yet are
+	// grayed out; a change records the var and the widget draws normal again
+	if (bBindCapture && !F::Binds->VarInBind(&bVar))
+		H::Draw->Rect(x - 1, y - 1, w_with_text + CFG::Menu_Spacing_X + 2, h + 2, { 0, 0, 0, 115 });
 	m_nCursorY += h + CFG::Menu_Spacing_Y;
+	if (bBindCapture)
+		F::Binds->EditEnd(&bVar, typeid(bool).hash_code(), tBindBase);
 	return bCallback;
 }
 bool CMenu::SliderFloat(const char *szLabel, float &flVar, float flMin, float flMax, float flStep, const char *szFormat)
 {
+	// bind editing: the slider sits at the bind's override and dragging it
+	// records the value into the bind (see CBinds::EditBegin)
+	CBinds::VarSnapshot_t tBindBase;
+	const bool bBindCapture = F::Binds->EditBegin(&flVar, typeid(float).hash_code(), tBindBase);
 	bool bCallback = false;
 	int x = m_nCursorX;
 	int y = m_nCursorY;
@@ -1669,11 +1696,24 @@ bool CMenu::SliderFloat(const char *szLabel, float &flVar, float flMin, float fl
 		POS_DEFAULT,
 		szFormat, flVar
 	);
+	// bind editing: Amalgam-style gray for widgets that are not in the bind yet
+	if (bBindCapture && !F::Binds->VarInBind(&flVar))
+	{
+		char szValue[48] = {};
+		snprintf(szValue, sizeof(szValue), szFormat, flVar);
+		const int nValueW = TextWidth(Utils::ConvertUtf8ToWide(szValue).c_str());
+		H::Draw->Rect(x - 1, y - 1, w + CFG::Menu_Spacing_X + nValueW + 2, nTextH + CFG::Menu_Spacing_Y + h + 2, { 0, 0, 0, 115 });
+	}
 	m_nCursorY += h + nTextH + CFG::Menu_Spacing_Y + CFG::Menu_Spacing_Y + 2;
+	if (bBindCapture)
+		F::Binds->EditEnd(&flVar, typeid(float).hash_code(), tBindBase);
 	return bCallback;
 }
 bool CMenu::SliderInt(const char *szLabel, int &nVar, int nMin, int nMax, int nStep)
 {
+	// bind editing: same capture as SliderFloat (see CBinds::EditBegin)
+	CBinds::VarSnapshot_t tBindBase;
+	const bool bBindCapture = F::Binds->EditBegin(&nVar, typeid(int).hash_code(), tBindBase);
 	bool bCallback = false;
 	int x = m_nCursorX;
 	int y = m_nCursorY;
@@ -1759,7 +1799,15 @@ bool CMenu::SliderInt(const char *szLabel, int &nVar, int nMin, int nMax, int nS
 		POS_DEFAULT,
 		"%d", nVar
 	);
+	// bind editing: Amalgam-style gray for widgets that are not in the bind yet
+	if (bBindCapture && !F::Binds->VarInBind(&nVar))
+	{
+		const int nValueW = TextWidth(Utils::ConvertUtf8ToWide(std::to_string(nVar)).c_str());
+		H::Draw->Rect(x - 1, y - 1, w + CFG::Menu_Spacing_X + nValueW + 2, nTextH + CFG::Menu_Spacing_Y + h + 2, { 0, 0, 0, 115 });
+	}
 	m_nCursorY += h + nTextH + CFG::Menu_Spacing_Y + CFG::Menu_Spacing_Y + 2;
+	if (bBindCapture)
+		F::Binds->EditEnd(&nVar, typeid(int).hash_code(), tBindBase);
 	return bCallback;
 }
 bool CMenu::InputKey(const char *szLabel, int &nKeyOut)
@@ -2058,7 +2106,16 @@ bool CMenu::InputText(const char *szLabel, const char *szLabel2, std::string &st
 	int h = 0;
 	I::MatSystemSurface->GetTextSize(H::Fonts->Get(EFonts::Menu).m_dwFont, Utils::ConvertUtf8ToWide(szLabel).c_str(), w, h);
 	if (!w || !h)
-		return false;
+	{
+		// an empty label is legal - the bind name box shows its text as the
+		// label, so wiping every letter leaves it empty; bailing out here would
+		// strand the open edit state (the close handlers live further down) and
+		// its stuck m_mapStates entry makes IsHovered fail for the whole menu
+		if (szLabel[0] != '\0')
+			return false;
+		w = CFG::Menu_Spacing_X;
+		h = H::Fonts->Get(EFonts::Menu).m_nTall;
+	}
 	w += CFG::Menu_Spacing_X * 2;
 	h += CFG::Menu_Spacing_Y - 1;
 	bool bHovered = IsHovered(x, y, w, h, nullptr);
@@ -2242,6 +2299,10 @@ bool CMenu::InputText(const char *szLabel, const char *szLabel2, std::string &st
 }
 bool CMenu::SelectSingle(const char *szLabel, int &nVar, const std::vector<std::pair<const char *, int>> &vecSelects)
 {
+	// bind editing: picking an option records it into the bind being edited
+	// (see CBinds::EditBegin)
+	CBinds::VarSnapshot_t tBindBase;
+	const bool bBindCapture = F::Binds->EditBegin(&nVar, typeid(int).hash_code(), tBindBase);
 	bool bCallback = false;
 	int x = m_nCursorX;
 	int y = m_nCursorY;
@@ -2324,7 +2385,17 @@ bool CMenu::SelectSingle(const char *szLabel, int &nVar, const std::vector<std::
 			real_n++;
 		}
 	}
+	// bind editing: Amalgam-style gray for widgets that are not in the bind
+	// yet; the open list draws through LateRender so its shade goes there too
+	if (bBindCapture && !F::Binds->VarInBind(&nVar))
+	{
+		H::Draw->Rect(x - 1, y - 1, w + 2, nTextH + CFG::Menu_Spacing_Y + h + 2, { 0, 0, 0, 115 });
+		if (m_mapStates[&nVar] && vecSelects.size() > 1)
+			H::LateRender->Rect(x - 1, y + (nTextH + CFG::Menu_Spacing_Y) + h - 1, w + 2, h * (static_cast<int>(vecSelects.size()) - 1) + 2, { 0, 0, 0, 115 });
+	}
 	m_nCursorY += h + nTextH + CFG::Menu_Spacing_Y + CFG::Menu_Spacing_Y;
+	if (bBindCapture)
+		F::Binds->EditEnd(&nVar, typeid(int).hash_code(), tBindBase);
 	return bCallback;
 }
 bool CMenu::SelectMulti(const char *szLabel, std::vector<std::pair<const char *, bool &>> &vecSelects)
@@ -2479,6 +2550,10 @@ void RGBtoHSV(const Color_t& rgb, float& h, float& s, float& v)
 }
 bool CMenu::ColorPicker(const char* szLabel, Color_t& colVar)
 {
+	// bind editing: the preview shows the bind's override and picking a color
+	// records it into the bind being edited (see CBinds::EditBegin)
+	CBinds::VarSnapshot_t tBindBase;
+	const bool bBindCapture = F::Binds->EditBegin(&colVar, typeid(Color_t).hash_code(), tBindBase);
 	bool bCallback = false;
 	int x = m_nCursorX;
 	int y = m_nCursorY;
@@ -2613,6 +2688,10 @@ bool CMenu::ColorPicker(const char* szLabel, Color_t& colVar)
 			"Paste",
 			ClipRegion_t{}
 		);
+
+		// bind editing: shade the copy/paste popup of a var that is not in the bind yet
+		if (bBindCapture && !F::Binds->VarInBind(&colVar))
+			H::LateRender->Rect(menuX, menuY, menuWidth, menuHeight, { 0, 0, 0, 115 });
 	}
 	if (m_mapStates[&colVar])
 	{
@@ -2787,8 +2866,17 @@ bool CMenu::ColorPicker(const char* szLabel, Color_t& colVar)
 				H::LateRender->Rect(nBoxX + 8 + nW1 - nW2, nInputRowY + 2, 1, inputRowHeight - 4, CFG::Menu_Text_Active);
 			}
 		}
+
+		// bind editing: shade the whole picker popup of a var that is not in the bind yet
+		if (bBindCapture && !F::Binds->VarInBind(&colVar))
+			H::LateRender->Rect(pickerX - padding, pickerY - padding, totalW, totalH, { 0, 0, 0, 115 });
 	}
+	// bind editing: Amalgam-style gray for widgets that are not in the bind yet
+	if (bBindCapture && !F::Binds->VarInBind(&colVar))
+		H::Draw->Rect(x - 1, y - 1, w_with_text + CFG::Menu_Spacing_X + 2, h + 2, { 0, 0, 0, 115 });
 	m_nCursorY += h + CFG::Menu_Spacing_Y;
+	if (bBindCapture)
+		F::Binds->EditEnd(&colVar, typeid(Color_t).hash_code(), tBindBase);
 	return bCallback;
 }
 void CMenu::MainWindow()
@@ -2924,7 +3012,7 @@ void CMenu::MainWindow()
 		return;
 	m_nCursorX = CFG::Menu_Pos_X + CFG::Menu_Spacing_X;
 	m_nCursorY = CFG::Menu_Pos_Y + CFG::Menu_Drag_Bar_Height + CFG::Menu_Spacing_Y;
-	enum class EMainTabs { AIM, VISUALS, EXPLOITS, MISC, NAVBOT, PLAYERS, CONFIGS, SOUND, NETWORK, PACMAN, PLAYER_DETAILS, TAG_OPTIONS, TAG_EDIT };
+	enum class EMainTabs { AIM, VISUALS, EXPLOITS, MISC, NAVBOT, PLAYERS, CONFIGS, SOUND, NETWORK, PACMAN, PLAYER_DETAILS, TAG_OPTIONS, TAG_EDIT, BINDS };
 	static EMainTabs MainTab = EMainTabs::AIM;
 	static int nSelectedPlayerIndex = -1;
 	static bool bPlayerSearchFocused = false;
@@ -3916,6 +4004,44 @@ void CMenu::MainWindow()
 	);
 	m_nCursorX = CFG::Menu_Pos_X + m_nLastButtonW + (CFG::Menu_Spacing_X * 3) - 1;
 	m_nCursorY = CFG::Menu_Pos_Y + CFG::Menu_Drag_Bar_Height + CFG::Menu_Spacing_Y;
+
+	// Amalgam-style bind editing: while a bind is being edited this strip shows
+	// on every tab and pushes the content down; anything the user changes gets
+	// recorded into the bind until Save ends the editing
+	if (F::Binds->Editing())
+	{
+		auto pEditingBind = F::Binds->GetBind(F::Binds->m_iEditing);
+		if (!pEditingBind)
+			F::Binds->StopEditing();
+		else
+		{
+			const int nBannerAnchorX = m_nCursorX;
+			const int nBannerAnchorY = m_nCursorY;
+
+			// save on the right with cancel directly under it, so the strip's
+			// text can never run into the buttons: save keeps the changes,
+			// cancel puts the bind's settings back to how they were when the
+			// editing started
+			const int nSaveX = CFG::Menu_Pos_X + CFG::Menu_Width - (120 + CFG::Menu_Spacing_X * 2);
+			m_nCursorX = nSaveX;
+			m_nCursorY = nBannerAnchorY;
+			if (Button("Save", false, 120))
+				F::Binds->StopEditing();
+			m_nCursorX = nSaveX;
+			m_nCursorY -= CFG::Menu_Spacing_Y; // cancel sits right below save
+			if (Button("Cancel", false, 120))
+				F::Binds->CancelEditing();
+			const int nBannerEndY = m_nCursorY + CFG::Menu_Spacing_Y;
+
+			m_nCursorX = nBannerAnchorX;
+			m_nCursorY = nBannerAnchorY;
+			H::Draw->String(H::Fonts->Get(EFonts::Menu), nBannerAnchorX, nBannerAnchorY, CFG::Menu_Text_Active, POS_DEFAULT,
+				"Editing bind: %s - anything you change is stored in the bind", pEditingBind->m_sName.c_str());
+
+			m_nCursorY = nBannerEndY;
+		}
+	}
+
 	const char *pszMainTabName = "Aim";
 	switch (MainTab)
 	{
@@ -3932,6 +4058,7 @@ void CMenu::MainWindow()
 	case EMainTabs::PLAYER_DETAILS: pszMainTabName = "Players"; break;
 	case EMainTabs::TAG_OPTIONS: pszMainTabName = "Players"; break;
 	case EMainTabs::TAG_EDIT: pszMainTabName = "Players"; break;
+	case EMainTabs::BINDS: pszMainTabName = "Configs"; break;
 	default: break;
 	}
 	SetDescriptionContext(pszMainTabName, nullptr);
@@ -6958,6 +7085,233 @@ void CMenu::MainWindow()
 			GroupBoxEnd();
 		}
 	}
+	// Amalgam-style binds: the top editor works on the selected bind, the rows
+	// list every bind; "edit" puts the whole menu in bind editing so widget
+	// changes get recorded into the bind (see CBinds::EditBegin/EditEnd)
+	if (MainTab == EMainTabs::BINDS)
+	{
+		static int s_nBindSelected = -1;
+		static int s_nBindPage = 0;
+		static std::string s_strBindName = {};
+		// bind rows shown per page, so a long list stays inside the menu; the
+		// second page only appears once the 24th bind is created
+		constexpr int kBindRowsPerPage = 23;
+		const int nFontTall = H::Fonts->Get(EFonts::Menu).m_nTall;
+
+		auto VK2STR = [](const short key) -> std::string
+		{
+			switch (key)
+			{
+				case VK_LBUTTON: return "LButton";
+				case VK_RBUTTON: return "RButton";
+				case VK_MBUTTON: return "MButton";
+				case VK_XBUTTON1: return "XButton1";
+				case VK_XBUTTON2: return "XButton2";
+				case VK_NUMPAD0: return "NumPad0";
+				case VK_NUMPAD1: return "NumPad1";
+				case VK_NUMPAD2: return "NumPad2";
+				case VK_NUMPAD3: return "NumPad3";
+				case VK_NUMPAD4: return "NumPad4";
+				case VK_NUMPAD5: return "NumPad5";
+				case VK_NUMPAD6: return "NumPad6";
+				case VK_NUMPAD7: return "NumPad7";
+				case VK_NUMPAD8: return "NumPad8";
+				case VK_NUMPAD9: return "NumPad9";
+				case VK_MENU: return "Alt";
+				case VK_CAPITAL: return "Caps Lock";
+				case 0x0: return "none";
+				default: break;
+			}
+			CHAR output[16] = { "\0" };
+			if (const int result = GetKeyNameTextA(MapVirtualKeyW(key, MAPVK_VK_TO_VSC) << 16, output, 16))
+				return output;
+			return "key";
+		};
+
+		if (Button("< Back to Configs", false, 120))
+		{
+			s_nBindSelected = -1;
+			m_mapStates.clear();
+			MainTab = EMainTabs::CONFIGS;
+		}
+		m_nCursorY += CFG::Menu_Spacing_Y * 2;
+
+		GroupBoxStart("Binds", 470);
+		{
+			m_nCursorY += CFG::Menu_Spacing_Y;
+			const int nInnerW = (m_nLastGroupBoxW + 1) - (CFG::Menu_Spacing_X * 6);
+			const int nIconW = 44;
+			const int nRowMainW = nInnerW - ((nIconW + CFG::Menu_Spacing_X) * 3);
+
+			if (s_nBindSelected < 0 || s_nBindSelected >= static_cast<int>(F::Binds->m_vBinds.size()))
+				s_nBindSelected = -1;
+
+			// taken once here; the structural edits below end this page's work
+			// with it, so nothing may look the slot up again afterwards
+			Bind_t *pBind = F::Binds->GetBind(s_nBindSelected);
+
+			// --- top editor: the selected bind's name, behavior and key ---
+			if (pBind)
+			{
+				// the closed box shows the current name, enter applies
+				if (!m_mapStates[&s_strBindName])
+					s_strBindName = pBind->m_sName.empty() ? ("Bind " + std::to_string(s_nBindSelected + 1)) : pBind->m_sName;
+				if (InputText(s_strBindName.c_str(), "Enter a name:", s_strBindName, 32))
+				{
+					if (!s_strBindName.empty())
+						pBind->m_sName = s_strBindName;
+					MarkConfigChanged();
+				}
+
+				SelectSingle("Behavior", pBind->m_iMode, { { "Hold", BINDMODE_HOLD }, { "Toggle", BINDMODE_TOGGLE }, { "Double Click", BINDMODE_DOUBLECLICK } });
+
+				InputKey("Key", pBind->m_iKey);
+
+				// whether this bind shows up in the draggable binds window at all
+				CheckBox("Show in Binds Window", pBind->m_bShowInWindow);
+			}
+
+			// --- + add / delete, side by side ---
+			const int nBtnAnchorX = m_nCursorX;
+			const int nBtnAnchorY = m_nCursorY;
+			if (Button("+ Add Bind", false, 120))
+			{
+				s_nBindSelected = F::Binds->AddBind();
+				s_nBindPage = s_nBindSelected / kBindRowsPerPage; // show the page the new bind landed on
+				m_mapStates.clear();
+				MarkConfigChanged();
+			}
+			const int nAfterBtnY = m_nCursorY; // the add button always drew - true end of the row
+			m_nCursorX = nBtnAnchorX + 120 + CFG::Menu_Spacing_X;
+			m_nCursorY = nBtnAnchorY;
+			if (pBind && Button("Delete Bind", false, 120))
+			{
+				F::Binds->RemoveBind(s_nBindSelected);
+				m_mapStates.clear();
+				MarkConfigChanged();
+				s_nBindSelected = -1;
+			}
+			m_nCursorX = nBtnAnchorX;
+			m_nCursorY = nAfterBtnY + CFG::Menu_Spacing_Y * 2;
+
+			H::Draw->String(H::Fonts->Get(EFonts::Menu), m_nCursorX, m_nCursorY, CFG::Menu_Text_Inactive, POS_DEFAULT, "Binds");
+			m_nCursorY += nFontTall + CFG::Menu_Spacing_Y;
+
+			// the list may have changed since this page was picked - clamp before slicing it
+			const int nBindCount = static_cast<int>(F::Binds->m_vBinds.size());
+			const int nBindPages = std::max(1, (nBindCount + kBindRowsPerPage - 1) / kBindRowsPerPage);
+			if (s_nBindPage >= nBindPages)
+				s_nBindPage = nBindPages - 1;
+			if (s_nBindPage < 0)
+				s_nBindPage = 0;
+			const int nPageStart = s_nBindPage * kBindRowsPerPage;
+			for (int i = nPageStart; i < nPageStart + kBindRowsPerPage && i < static_cast<int>(F::Binds->m_vBinds.size()); i++)
+			{
+				auto &tBind = F::Binds->m_vBinds[static_cast<size_t>(i)];
+				std::string sLabel = tBind.m_sName.empty() ? ("Bind " + std::to_string(i + 1)) : tBind.m_sName;
+				sLabel += "  [" + std::string(tBind.m_iMode == BINDMODE_HOLD ? "hold" : tBind.m_iMode == BINDMODE_TOGGLE ? "toggle" : "double click") + ", " + VK2STR(tBind.m_iKey) + "]";
+
+				const int nRowX = m_nCursorX;
+				const int nRowY = m_nCursorY;
+				if (Button(sLabel.c_str(), s_nBindSelected == i, nRowMainW))
+				{
+					// clicking the row again hides the editor for this bind
+					s_nBindSelected = (s_nBindSelected == i) ? -1 : i;
+					m_mapStates.clear();
+				}
+				const int nAfterRowY = m_nCursorY;
+
+				// row icons on the right: enable, edit, delete
+				m_nCursorX = nRowX + nRowMainW + CFG::Menu_Spacing_X;
+				m_nCursorY = nRowY;
+				if (Button(tBind.m_bEnabled ? "on" : "off", tBind.m_bEnabled, nIconW))
+				{
+					tBind.m_bEnabled = !tBind.m_bEnabled;
+					MarkConfigChanged();
+				}
+				m_nCursorX += nIconW + CFG::Menu_Spacing_X;
+				m_nCursorY = nRowY;
+				if (Button("edit", F::Binds->m_iEditing == i, nIconW))
+				{
+					if (F::Binds->m_iEditing == i)
+						F::Binds->StopEditing();
+					else
+						F::Binds->StartEditing(i);
+				}
+				m_nCursorX += nIconW + CFG::Menu_Spacing_X;
+				m_nCursorY = nRowY;
+				if (Button("del", false, nIconW))
+				{
+					F::Binds->RemoveBind(i);
+					m_mapStates.clear();
+					MarkConfigChanged();
+					if (s_nBindSelected == i)
+						s_nBindSelected = -1;
+					else if (s_nBindSelected > i)
+						s_nBindSelected--;
+					m_nCursorX = nRowX;
+					m_nCursorY = nRowY;
+					i--; // the list shifted up - look at this index again
+					continue;
+				}
+
+				m_nCursorX = nRowX;
+				m_nCursorY = nAfterRowY;
+			}
+
+			if (F::Binds->m_vBinds.empty())
+			{
+				H::Draw->String(H::Fonts->Get(EFonts::Menu), m_nCursorX, m_nCursorY, CFG::Menu_Text_Inactive, POS_DEFAULT, "Empty - add a bind, give it a key, then press edit and change some settings");
+				m_nCursorY += nFontTall + CFG::Menu_Spacing_Y;
+			}
+
+			// deletes above may have shrunk the list this frame - clamp again before drawing the controls
+			const int nBindPagesNow = std::max(1, (static_cast<int>(F::Binds->m_vBinds.size()) + kBindRowsPerPage - 1) / kBindRowsPerPage);
+			if (s_nBindPage >= nBindPagesNow)
+				s_nBindPage = nBindPagesNow - 1;
+
+			// page controls, only once the rows stopped fitting on one page
+			if (nBindPagesNow > 1)
+			{
+				const int nNavX = m_nCursorX;
+				const int nNavY = m_nCursorY;
+				if (Button("<", false, 24) && s_nBindPage > 0)
+					s_nBindPage--;
+				const int nAfterNavY = m_nCursorY;
+				m_nCursorX = nNavX + 24 + CFG::Menu_Spacing_X;
+				m_nCursorY = nNavY;
+				if (Button(">", false, 24) && s_nBindPage < nBindPagesNow - 1)
+					s_nBindPage++;
+				m_nCursorX = nNavX + (24 + CFG::Menu_Spacing_X) * 2;
+				m_nCursorY = nAfterNavY;
+				H::Draw->String(H::Fonts->Get(EFonts::Menu), m_nCursorX, m_nCursorY, CFG::Menu_Text_Inactive, POS_DEFAULT,
+					"Page %d/%d", s_nBindPage + 1, nBindPagesNow);
+				m_nCursorY += nFontTall + CFG::Menu_Spacing_Y;
+				m_nCursorX = nNavX; // the frame is drawn from the cursor - put it back at the content start
+			}
+		}
+		GroupBoxEnd();
+
+		H::Draw->String(H::Fonts->Get(EFonts::Menu), m_nCursorX, m_nCursorY, CFG::Menu_Text_Inactive, POS_DEFAULT,
+			"edit = the menu records what you change into the bind; Save keeps it, Cancel puts it back");
+		m_nCursorY += nFontTall + CFG::Menu_Spacing_Y;
+
+		// the draggable binds window (the small overlay listing your binds) can be
+		// turned off here - the toggle is pinned to the bottom edge of the menu on
+		// the right, the same strip the configs page keeps its footer controls in,
+		// so it sits there no matter how much the page above it holds
+		int nLabelW = 0, nLabelH = 0;
+		I::MatSystemSurface->GetTextSize(H::Fonts->Get(EFonts::Menu).m_dwFont, Utils::ConvertUtf8ToWide("Binds Window").c_str(), nLabelW, nLabelH);
+		const int nSavedX = m_nCursorX;
+		const int nSavedY = m_nCursorY;
+		// nudged off the corner: a little further in from the right edge and a
+		// little lower than the footer line
+		m_nCursorX = CFG::Menu_Pos_X + CFG::Menu_Width - (CFG::Menu_CheckBox_Width + CFG::Menu_Spacing_X + nLabelW) - 13;
+		m_nCursorY = CFG::Menu_Pos_Y + CFG::Menu_Height - 30 - CFG::Menu_Spacing_Y + 4;
+		CheckBox("Binds Window", CFG::Binds_Window);
+		m_nCursorX = nSavedX;
+		m_nCursorY = nSavedY;
+	}
 	if (MainTab == EMainTabs::CONFIGS)
 	{
 		static std::string strSelected = {};
@@ -7169,6 +7523,12 @@ void CMenu::MainWindow()
 			CFG::Exploits_Warp_Key = 0;
 			CFG::Exploits_Crits_Force_Crit_Key = 0;
 			CFG::Exploits_Crits_Force_Crit_Key_Melee = 0;
+		}
+		m_nCursorX = CFG::Menu_Pos_X + CFG::Menu_Width - 260 - CFG::Menu_Spacing_X * 2;
+		m_nCursorY = CFG::Menu_Pos_Y + CFG::Menu_Height - 30 - CFG::Menu_Spacing_Y;
+		if (Button("Binds", false, 120))
+		{
+			MainTab = EMainTabs::BINDS;
 		}
 		m_nCursorX = savedX;
 		m_nCursorY = savedY;
@@ -8686,6 +9046,141 @@ void CMenu::MainWindow()
 		GroupBoxEnd();
 	}
 }
+// Amalgam's bind window: a small draggable overlay listing the enabled binds,
+// active ones lit up. Drawn every frame in raw screen space (outside the menu
+// transform), dragged only while the menu is open.
+void CMenu::DrawBindsWindow()
+{
+	if (!CFG::Binds_Window)
+		return;
+
+	if (!F::Menu->IsOpen() && (I::EngineVGui->IsGameUIVisible() || SDKUtils::BInEndOfMatch()))
+		return;
+
+	struct BindRow_t
+	{
+		std::string m_sName;
+		std::string m_sMode;
+		std::string m_sKey;
+		bool m_bActive = false;
+	};
+	auto VK2STR = [](const int key) -> std::string
+	{
+		switch (key)
+		{
+			case VK_LBUTTON: return "LButton";
+			case VK_RBUTTON: return "RButton";
+			case VK_MBUTTON: return "MButton";
+			case VK_XBUTTON1: return "XButton1";
+			case VK_XBUTTON2: return "XButton2";
+			case VK_NUMPAD0: return "NumPad0";
+			case VK_NUMPAD1: return "NumPad1";
+			case VK_NUMPAD2: return "NumPad2";
+			case VK_NUMPAD3: return "NumPad3";
+			case VK_NUMPAD4: return "NumPad4";
+			case VK_NUMPAD5: return "NumPad5";
+			case VK_NUMPAD6: return "NumPad6";
+			case VK_NUMPAD7: return "NumPad7";
+			case VK_NUMPAD8: return "NumPad8";
+			case VK_NUMPAD9: return "NumPad9";
+			case VK_MENU: return "Alt";
+			case VK_CAPITAL: return "Caps Lock";
+			case 0x0: return "none";
+			default: break;
+		}
+		CHAR output[16] = { "\0" };
+		if (const int result = GetKeyNameTextA(MapVirtualKeyW(key, MAPVK_VK_TO_VSC) << 16, output, 16))
+			return output;
+		return "key";
+	};
+
+	std::vector<BindRow_t> vecRows;
+	int nWName = 0, nWMode = 0, nWKey = 0;
+	for (const auto &tBind : F::Binds->m_vBinds)
+	{
+		if (!tBind.m_bEnabled)
+			continue;
+		if (!tBind.m_bShowInWindow)
+			continue; // hidden from the window per-bind, even while enabled
+
+		auto &tRow = vecRows.emplace_back();
+		tRow.m_sName = tBind.m_sName.empty() ? "Bind" : tBind.m_sName;
+		tRow.m_sMode = tBind.m_iMode == BINDMODE_HOLD ? "hold" : tBind.m_iMode == BINDMODE_TOGGLE ? "toggle" : "double click";
+		tRow.m_sKey = VK2STR(tBind.m_iKey);
+		tRow.m_bActive = tBind.m_bActive;
+
+		nWName = std::max(nWName, TextWidth(Utils::ConvertUtf8ToWide(tRow.m_sName).c_str()));
+		nWMode = std::max(nWMode, TextWidth(Utils::ConvertUtf8ToWide(tRow.m_sMode).c_str()));
+		nWKey = std::max(nWKey, TextWidth(Utils::ConvertUtf8ToWide(tRow.m_sKey).c_str()));
+	}
+
+	if (vecRows.empty())
+		return; // nothing to show, like Amalgam's window
+
+	const int nPad = 6;
+	const int nGap = 10;
+	const int nFontTall = H::Fonts->Get(EFonts::Menu).m_nTall;
+	const int nLineH = nFontTall + 3;
+	const int nTitleH = CFG::Binds_Window_Title ? nFontTall + 8 : 4;
+	const int nW = (nPad * 2) + nWName + nGap + nWMode + nGap + nWKey;
+	const int nH = nTitleH + (nLineH * static_cast<int>(vecRows.size())) + 6;
+
+	// drag from the title area while the menu is open, same rules as the
+	// status window: not while the cursor is over the menu itself
+	if (F::Menu->IsOpen() && !IsMenuWindowHovered())
+	{
+		static bool bDragging = false;
+		static int nDeltaX = 0, nDeltaY = 0;
+
+		const int nMouseX = H::Input->GetMouseX();
+		const int nMouseY = H::Input->GetMouseY();
+		const bool bHovered = nMouseX > CFG::Binds_Window_X && nMouseX < CFG::Binds_Window_X + nW
+			&& nMouseY > CFG::Binds_Window_Y && nMouseY < CFG::Binds_Window_Y + nTitleH;
+
+		if (bHovered && H::Input->IsPressed(VK_LBUTTON))
+		{
+			nDeltaX = nMouseX - CFG::Binds_Window_X;
+			nDeltaY = nMouseY - CFG::Binds_Window_Y;
+			bDragging = true;
+		}
+		if (!H::Input->IsPressed(VK_LBUTTON) && !H::Input->IsHeld(VK_LBUTTON))
+		{
+			if (bDragging)
+				MarkConfigChanged();
+			bDragging = false;
+		}
+		if (bDragging)
+		{
+			CFG::Binds_Window_X = nMouseX - nDeltaX;
+			CFG::Binds_Window_Y = nMouseY - nDeltaY;
+		}
+	}
+
+	const int nX = CFG::Binds_Window_X;
+	const int nY = CFG::Binds_Window_Y;
+	H::Draw->Rect(nX, nY, nW, nH, CFG::Menu_Background);
+	H::Draw->OutlinedRect(nX, nY, nW, nH, CFG::Menu_Accent_Primary);
+
+	int nListY = nY + 4;
+	if (CFG::Binds_Window_Title)
+	{
+		H::Draw->String(H::Fonts->Get(EFonts::Menu), nX + nPad, nY + 4, CFG::Menu_Text_Active, POS_DEFAULT, "Binds");
+		H::Draw->Line(nX, nY + nTitleH, nX + nW, nY + nTitleH, CFG::Menu_Accent_Primary);
+		nListY = nY + nTitleH + 4;
+	}
+
+	for (const auto &tRow : vecRows)
+	{
+		H::Draw->String(H::Fonts->Get(EFonts::Menu), nX + nPad, nListY,
+			tRow.m_bActive ? CFG::Menu_Text_Active : CFG::Menu_Text_Inactive, POS_DEFAULT, "%s", tRow.m_sName.c_str());
+		H::Draw->String(H::Fonts->Get(EFonts::Menu), nX + nPad + nWName + nGap, nListY,
+			CFG::Menu_Text_Inactive, POS_DEFAULT, "%s", tRow.m_sMode.c_str());
+		H::Draw->String(H::Fonts->Get(EFonts::Menu), nX + nPad + nWName + nGap + nWMode + nGap, nListY,
+			CFG::Menu_Text_Inactive, POS_DEFAULT, "%s", tRow.m_sKey.c_str());
+		nListY += nLineH;
+	}
+}
+
 void CMenu::Snow()
 {
 	struct SnowFlake_t
@@ -8916,6 +9411,7 @@ void CMenu::Run()
 	if (!m_bOpen)
 		F::PacMan->NotifyVisible(false);
 	Indicators();
+	DrawBindsWindow();
 	if (m_bOpen)
 	{
 		m_flLayoutScale = MenuScale::Calculate(H::Draw->GetScreenW(), H::Draw->GetScreenH());

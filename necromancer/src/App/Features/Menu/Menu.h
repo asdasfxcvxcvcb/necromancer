@@ -151,6 +151,7 @@ private:
 	void MainWindow();
 	void Snow();
 	void Indicators();
+	void DrawBindsWindow();
 	void HandleAchievementConfirmInput();
 	void DrawAchievementConfirm();
 

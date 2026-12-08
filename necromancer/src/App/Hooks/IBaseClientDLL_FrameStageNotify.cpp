@@ -1,6 +1,7 @@
 #include "../../SDK/SDK.h"
 
 #include "../Features/CFG.h"
+#include "../Features/Binds/Binds.h"
 #include "../Features/WorldModulation/WorldModulation.h"
 #include "../Features/LagRecords/LagRecords.h"
 #include "../Features/MovementSimulation/MovementSimulation.h"
@@ -421,6 +422,9 @@ MAKE_HOOK(IBaseClientDLL_FrameStageNotify, Memory::GetVFunc(I::BaseClientDLL, 35
 		case FRAME_RENDER_START:
 		{
 			H::Input->Update();
+
+			// apply bind overrides before anything reads the CFG globals this frame
+			F::Binds->Run();
 
 			// SkinChanger - Apply weapon skins (client-side only)
 			F::SkinChanger->FrameStageNotify();

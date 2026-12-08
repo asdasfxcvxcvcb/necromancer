@@ -1091,6 +1091,12 @@ namespace CFG
 	CFGVAR(Menu_Background_Image_Transparency, 0.5f);
 	CFGVAR(Menu_ShowMoreOptions, false);  // Show advanced/unnecessary options in menu
 
+	// Amalgam-style bind window: a small overlay listing the binds
+	CFGVAR(Binds_Window, true);
+	CFGVAR(Binds_Window_Title, true);
+	CFGVAR(Binds_Window_X, 20);
+	CFGVAR(Binds_Window_Y, 200);
+
 	CFGVAR(NecroNet_Notifications, true);
 
 	CFGVAR(PacMan_Sound, true);
