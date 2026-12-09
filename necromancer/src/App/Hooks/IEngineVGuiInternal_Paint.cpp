@@ -1,7 +1,9 @@
 #include "../../SDK/SDK.h"
 
 #include "../Features/Menu/Menu.h"
+#ifndef NECRO_UC_BUILD
 #include "../CheaterDatabase/CheaterDatabase.h"
+#endif
 #include "../Features/Chat/Chat.h"
 #include "../Features/Chat/AutoMathSolver.h"
 #include "../Features/CFG.h"
@@ -23,7 +25,10 @@
 #include "../Features/NavBot/NavBot.h"
 #include "../Features/Misc/IgnoreVAC/IgnoreVAC.h"
 #include "../Features/Misc/Soundpad/Soundpad.h"
+#include "../Features/NecroNet/NetSteam.h"
+#ifndef NECRO_UC_BUILD
 #include "../Features/NecroNet/NecroNet.h"
+#endif
 #include "../Features/AutoVote/AutoVote.h"
 #include "../Features/AutoQueue/AutoQueue.h"
 #include "../../Utils/CrashHandler/CrashHandler.h"
@@ -70,7 +75,9 @@ namespace
 				}
 				g_NavBot.Draw();
 			}
+#ifndef NECRO_UC_BUILD
 			F::NecroNet->Run();
+#endif
 			F::Menu->Run();
 			F::Soundpad->Draw();
 		}
@@ -92,7 +99,9 @@ MAKE_HOOK(IEngineVGuiInternal_Paint, Memory::GetVFunc(I::EngineVGui, 14), void, 
 		{
 			H::Draw->UpdateW2SMatrix();
 
+#ifndef NECRO_UC_BUILD
 			ProcessPendingBanAlerts();
+#endif
 
 			{
 				static float flLastSteamSessionCheck = 0.0f;

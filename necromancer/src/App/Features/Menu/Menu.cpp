@@ -12,10 +12,13 @@
 #include "../Achievements/Achievements.h"
 #include "../Misc/IgnoreVAC/IgnoreVAC.h"
 #include "../Misc/Soundpad/Soundpad.h"
+#include "../NecroNet/NetSteam.h"
+#ifndef NECRO_UC_BUILD
 #include "../NecroNet/NecroNet.h"
 #include "../NecroNet/NetAvatar.h"
-#include "../Models/Models.h"
 #include "../../CheaterDatabase/CheaterDatabase.h"
+#endif
+#include "../Models/Models.h"
 #include <filesystem>
 #include <fstream>
 #include <map>
@@ -470,6 +473,7 @@ static bool TextInputEdit(std::string &strText, int &nCaret, int &nAnchor, int n
 	return bChanged;
 }
 
+#ifndef NECRO_UC_BUILD
 static int NetAvatarTexture(const std::string &strKey, const std::string &strB64)
 {
 	static std::map<std::string, std::pair<std::string, int>> mapCache;
@@ -524,6 +528,7 @@ static void NetDrawAvatar(const std::string &strKey, const std::string &strB64, 
 	if (nTex > 0)
 		H::Draw->Texture(x, y, nSize, nSize, nTex, POS_DEFAULT);
 }
+#endif
 static void NetDrawOutlined(int x, int y, const Color_t &clr, const char *szText)
 {
 	const auto &font = H::Fonts->Get(EFonts::Menu);
@@ -578,10 +583,7 @@ static void NetDrawWrapped(const std::string &strText, int x, int y, int nMaxW, 
 }
 static uint64_t NetLocalSteamId64()
 {
-	const std::string strOwnId = F::NecroNet->GetOwnSteamId();
-	if (strOwnId.size() != 17 || strOwnId.find_first_not_of("0123456789") != std::string::npos)
-		return 0;
-	return std::strtoull(strOwnId.c_str(), nullptr, 10);
+	return GetLocalSteamId64();
 }
 static uint32_t NetLocalAccountId()
 {
@@ -6479,15 +6481,21 @@ void CMenu::MainWindow()
 						nameColor = CFG::Color_Enemy;
 				}
 				const uint64_t steamID64 = static_cast<uint64_t>(nFriendsId) + 0x0110000100000000ULL;
+#ifdef NECRO_UC_BUILD
+				const bool bRowAlert = false;
+#else
 				const bool bRowAlert = HasSourcebansAlert(steamID64);
+#endif
 				const char *pszRowName = bHaveInfo ? player_info.name : (I::SteamFriends ? I::SteamFriends->GetPersonaName() : "you");
 				const int nNameWidth = bRowAlert ? 104 : 150;
 				if (playerListButton(Utils::ConvertUtf8ToWide(pszRowName && pszRowName[0] ? pszRowName : "you").c_str(), nNameWidth, nameColor, false))
 				{
 					nSelectedPlayerIndex = n;
 					MainTab = EMainTabs::PLAYER_DETAILS;
+#ifndef NECRO_UC_BUILD
 					DismissSourcebansAlert(steamID64);
 					DismissVerobayAlert(steamID64);
+#endif
 				}
 				m_nCursorX += m_nLastButtonW + CFG::Menu_Spacing_X;
 				m_nCursorY = by + (nAvatarSize - H::Fonts->Get(EFonts::Menu).m_nTall - CFG::Menu_Spacing_Y) / 2;
@@ -6563,7 +6571,9 @@ void CMenu::MainWindow()
 						m_bClickConsumed = true;
 						nSelectedPlayerIndex = n;
 						MainTab = EMainTabs::PLAYER_DETAILS;
+#ifndef NECRO_UC_BUILD
 						DismissSourcebansAlert(steamID64);
+#endif
 					}
 				}
 				m_nCursorX = bx;
@@ -7679,6 +7689,16 @@ void CMenu::MainWindow()
 			H::Draw->String(H::Fonts->Get(EFonts::Menu), m_nCursorX + 2, m_nCursorY, CFG::Menu_Text_Inactive, POS_DEFAULT, "Controls: Arrow keys / WASD");
 		}
 	}
+#ifdef NECRO_UC_BUILD
+	if (MainTab == EMainTabs::NETWORK)
+	{
+		GroupBoxStart("NecroNet", 450);
+		{
+			H::Draw->String(H::Fonts->Get(EFonts::Menu), m_nCursorX, m_nCursorY, CFG::Menu_Text_Inactive, POS_DEFAULT, "This feature is unavailable on the UnknownCheats version.");
+		}
+		GroupBoxEnd();
+	}
+#else
 	if (MainTab == EMainTabs::NETWORK)
 	{
 		enum class ENetPages { CONNECT, HOME, FRIENDS, LISTING, CHAT };
@@ -8694,6 +8714,7 @@ void CMenu::MainWindow()
 			}
 		}
 	}
+#endif
 	if (MainTab == EMainTabs::PLAYER_DETAILS)
 	{
 		if (Button("< Back to Players", false, 120))
@@ -8955,6 +8976,10 @@ void CMenu::MainWindow()
 		m_nCursorY += CFG::Menu_Spacing_Y;
 		GroupBoxStart("Sourcebans History", 450);
 		{
+#ifdef NECRO_UC_BUILD
+			m_nCursorY += CFG::Menu_Spacing_Y;
+			H::Draw->String(H::Fonts->Get(EFonts::Menu), m_nCursorX, m_nCursorY, CFG::Menu_Text_Inactive, POS_DEFAULT, "This feature is unavailable on the UnknownCheats version.");
+#else
 			m_nCursorY += CFG::Menu_Spacing_Y;
 			uint64_t steamID64 = static_cast<uint64_t>(player_info.friendsID) + 0x0110000100000000ULL;
 			SourcebanInfo_t sourcebanInfo;
@@ -9004,11 +9029,16 @@ void CMenu::MainWindow()
 					ClearSourcebansCache(steamID64);
 				}
 			}
+#endif
 		}
 		GroupBoxEnd();
 		m_nCursorY += CFG::Menu_Spacing_Y;
 		GroupBoxStart("Vorobey's Database", 450);
 		{
+#ifdef NECRO_UC_BUILD
+			m_nCursorY += CFG::Menu_Spacing_Y;
+			H::Draw->String(H::Fonts->Get(EFonts::Menu), m_nCursorX, m_nCursorY, CFG::Menu_Text_Inactive, POS_DEFAULT, "This feature is unavailable on the UnknownCheats version.");
+#else
 			m_nCursorY += CFG::Menu_Spacing_Y;
 			uint64_t steamID64 = static_cast<uint64_t>(player_info.friendsID) + 0x0110000100000000ULL;
 			VerobayInfo_t verobayInfo;
@@ -9042,6 +9072,7 @@ void CMenu::MainWindow()
 					RefreshVerobayDatabase();
 				}
 			}
+#endif
 		}
 		GroupBoxEnd();
 	}
@@ -9240,6 +9271,9 @@ void CMenu::Indicators()
 }
 void CMenu::DrawNetNotifications()
 {
+#ifdef NECRO_UC_BUILD
+	return;
+#else
 	if (!CFG::NecroNet_Notifications)
 		return;
 
@@ -9310,6 +9344,7 @@ void CMenu::DrawNetNotifications()
 		}
 		H::Draw->EndClipping();
 	}
+#endif
 }
 
 void CMenu::AddToast(const std::string &strText)
@@ -9362,7 +9397,9 @@ void CMenu::Run()
 {
 	U::Storage->Update();
 	ProcessAutosave();
+#ifndef NECRO_UC_BUILD
 	CheckAllPlayersSourcebans(NetLocalSteamId64());
+#endif
 	if (CFG::Misc_Clean_Screenshot && I::EngineClient->IsTakingScreenshot())
 	{
 		return;
@@ -9660,10 +9697,12 @@ void CMenu::HandleAchievementConfirmInput()
 				const auto res = Achievements::LockAll();
 				m_strAchievementStatus = res.bSuccess ? "Locked: " + std::to_string(res.nCount) : std::string("Failed: ") + res.szReason;
 			}
+#ifndef NECRO_UC_BUILD
 			else if (m_eConfirmAction == EConfirmAction::AUTH_LOGIN || m_eConfirmAction == EConfirmAction::AUTH_REGISTER)
 			{
 				F::NecroNet->SubmitAuth();
 			}
+#endif
 			m_eConfirmAction = EConfirmAction::NONE;
 		}
 		else if (bNo)
@@ -9695,6 +9734,7 @@ void CMenu::DrawAchievementConfirm()
 		m_eConfirmAction == EConfirmAction::UNLOCK_ACHIEVEMENTS ? "Unlock All Achievements" :
 		(m_eConfirmAction == EConfirmAction::LOCK_ACHIEVEMENTS ? "Lock All Achievements" :
 		(m_eConfirmAction == EConfirmAction::AUTH_REGISTER ? "Create Account" : "Sign In")));
+#ifndef NECRO_UC_BUILD
 	if (bAuth)
 	{
 		H::Draw->String(H::Fonts->Get(EFonts::Menu), nDlgX + (nDlgW / 2), nDlgY + 34, CFG::Menu_Text_Active, POS_CENTERX, "username : %s", NetSanitize(F::NecroNet->m_strUsername).c_str());
@@ -9703,6 +9743,7 @@ void CMenu::DrawAchievementConfirm()
 			m_eConfirmAction == EConfirmAction::AUTH_REGISTER ? "are you sure you want to create an account?" : "are you sure you want to login in this account?");
 	}
 	else
+#endif
 	{
 		H::Draw->String(H::Fonts->Get(EFonts::Menu), nDlgX + (nDlgW / 2), nDlgY + 34, CFG::Menu_Text_Inactive, POS_CENTERX, "Are you sure you want to do this?");
 	}

@@ -13,8 +13,11 @@
 #include "Features/Misc/Soundpad/Soundpad.h"
 #include "Features/Weather/Weather.h"
 #include "Features/Models/Models.h"
+#include "Features/NecroNet/NetSteam.h"
+#ifndef NECRO_UC_BUILD
 #include "Features/NecroNet/NecroNet.h"
 #include "CheaterDatabase/CheaterDatabase.h"
+#endif
 #include "../Utils/CrashHandler/CrashHandler.h"
 
 #include "Features/CFG.h"
@@ -134,9 +137,10 @@ void CApp::Start()
 	F::Players->ParseStats(); // Pre-load stats at injection so the first kill doesn't parse megabytes mid-game
 
 	// Initialize cheater database worker thread
+#ifndef NECRO_UC_BUILD
 	InitCheaterDatabase();
-
 	F::NecroNet->Init();
+#endif
 
 	F::Models->Init();
 
@@ -211,11 +215,15 @@ void CApp::Shutdown()
 		Sleep(150);
 
 		// Shutdown cheater database worker thread
+#ifndef NECRO_UC_BUILD
 		ShutdownCheaterDatabase();
+#endif
 
 		F::Players->ShutdownStatsWriter();
 
+#ifndef NECRO_UC_BUILD
 		F::NecroNet->Shutdown();
+#endif
 
 		F::Soundpad->Shutdown();
 

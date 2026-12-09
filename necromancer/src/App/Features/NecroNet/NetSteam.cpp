@@ -1,6 +1,8 @@
 #include "../../../SDK/SDK.h"
 #include "NetSteam.h"
 
+#include <cstdlib>
+
 #pragma comment(lib, "shell32.lib")
 
 namespace
@@ -64,6 +66,23 @@ bool RefreshSteamSession()
 	I::SteamFriends = I::SteamClient->GetISteamFriends(hUser, hPipe, STEAMFRIENDS_INTERFACE_VERSION);
 	I::SteamUtils = I::SteamClient->GetISteamUtils(hPipe, STEAMUTILS_INTERFACE_VERSION);
 	return true;
+}
+
+uint64_t GetLocalSteamId64()
+{
+	if (g_ullSteamUserId)
+		return g_ullSteamUserId;
+
+	CNetSteam steam;
+	if (!steam.Refresh())
+		return 0;
+
+	const std::string strSteamId = steam.GetSteamId();
+	if (strSteamId.empty())
+		return 0;
+
+	g_ullSteamUserId = std::strtoull(strSteamId.c_str(), nullptr, 10);
+	return g_ullSteamUserId;
 }
 
 bool CNetSteam::Refresh()

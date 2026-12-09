@@ -25,6 +25,10 @@
       <Configuration>ReleaseAVX2</Configuration>
       <Platform>x64</Platform>
     </ProjectConfiguration>
+    <ProjectConfiguration Include="ReleaseAVX2UC|x64">
+      <Configuration>ReleaseAVX2UC</Configuration>
+      <Platform>x64</Platform>
+    </ProjectConfiguration>
     <ProjectConfiguration Include="Release|Win32">
       <Configuration>Release</Configuration>
       <Platform>Win32</Platform>
@@ -95,9 +99,19 @@
     <WholeProgramOptimization>true</WholeProgramOptimization>
     <CharacterSet>MultiByte</CharacterSet>
   </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='ReleaseAVX2UC|x64'" Label="Configuration">
+    <ConfigurationType>DynamicLibrary</ConfigurationType>
+    <UseDebugLibraries>false</UseDebugLibraries>
+    <PlatformToolset>v143</PlatformToolset>
+    <WholeProgramOptimization>true</WholeProgramOptimization>
+    <CharacterSet>MultiByte</CharacterSet>
+  </PropertyGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.props" />
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='ReleaseAVX2|x64'">
     <TargetName>necromancer_AVX2</TargetName>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='ReleaseAVX2UC|x64'">
+    <TargetName>neromancer_unknowncheats</TargetName>
   </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'">
     <TargetName>necromancer</TargetName>
@@ -131,6 +145,9 @@
     <Import Project="$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props" Condition="exists('$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props')" Label="LocalAppDataPlatform" />
   </ImportGroup>
   <ImportGroup Condition="'$(Configuration)|$(Platform)'=='ReleaseAVX2|x64'" Label="PropertySheets">
+    <Import Project="$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props" Condition="exists('$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props')" Label="LocalAppDataPlatform" />
+  </ImportGroup>
+  <ImportGroup Condition="'$(Configuration)|$(Platform)'=='ReleaseAVX2UC|x64'" Label="PropertySheets">
     <Import Project="$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props" Condition="exists('$(UserRootDir)\Microsoft.Cpp.$(Platform).user.props')" Label="LocalAppDataPlatform" />
   </ImportGroup>
   <PropertyGroup Label="UserMacros" />
@@ -177,6 +194,12 @@
     <IntDir>$(SolutionDir)build\$(Configuration)\</IntDir>
   </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='ReleaseAVX2|x64'">
+    <IncludePath>$(ProjectDir)include\;$(IncludePath)</IncludePath>
+    <LinkIncremental>false</LinkIncremental>
+    <OutDir>$(SolutionDir)bin\$(Configuration)\</OutDir>
+    <IntDir>$(SolutionDir)build\$(Configuration)\</IntDir>
+  </PropertyGroup>
+  <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='ReleaseAVX2UC|x64'">
     <IncludePath>$(ProjectDir)include\;$(IncludePath)</IncludePath>
     <LinkIncremental>false</LinkIncremental>
     <OutDir>$(SolutionDir)bin\$(Configuration)\</OutDir>
@@ -366,6 +389,35 @@
       <GenerateDebugInformation>DebugFull</GenerateDebugInformation>
     </Link>
   </ItemDefinitionGroup>
+  <ItemDefinitionGroup Condition="'$(Configuration)|$(Platform)'=='ReleaseAVX2UC|x64'">
+    <ClCompile>
+      <WarningLevel>Level3</WarningLevel>
+      <FunctionLevelLinking>true</FunctionLevelLinking>
+      <IntrinsicFunctions>true</IntrinsicFunctions>
+      <SDLCheck>true</SDLCheck>
+      <PreprocessorDefinitions>WIN32;NDEBUG;_CONSOLE;NECRO_UC_BUILD;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+      <ConformanceMode>true</ConformanceMode>
+      <LanguageStandard>stdcpp20</LanguageStandard>
+      <LanguageStandard_C>Default</LanguageStandard_C>
+      <MultiProcessorCompilation>true</MultiProcessorCompilation>
+      <Optimization>MaxSpeed</Optimization>
+      <InlineFunctionExpansion>Default</InlineFunctionExpansion>
+      <FavorSizeOrSpeed>Speed</FavorSizeOrSpeed>
+      <EnableEnhancedInstructionSet>AdvancedVectorExtensions2</EnableEnhancedInstructionSet>
+      <FloatingPointModel>Precise</FloatingPointModel>
+      <DisableSpecificWarnings>5105;26812</DisableSpecificWarnings>
+      <StringPooling>true</StringPooling>
+      <RuntimeLibrary>MultiThreaded</RuntimeLibrary>
+      <AdditionalOptions>
+      </AdditionalOptions>
+    </ClCompile>
+    <Link>
+      <SubSystem>Console</SubSystem>
+      <EnableCOMDATFolding>true</EnableCOMDATFolding>
+      <OptimizeReferences>true</OptimizeReferences>
+      <GenerateDebugInformation>DebugFull</GenerateDebugInformation>
+    </Link>
+  </ItemDefinitionGroup>
   <ItemGroup>
     <ClCompile Include="include\MinHook\buffer.c" />
     <ClCompile Include="include\MinHook\hde\hde32.c" />
@@ -373,7 +425,9 @@
     <ClCompile Include="include\MinHook\hook.c" />
     <ClCompile Include="include\MinHook\trampoline.c" />
     <ClCompile Include="src\App\App.cpp" />
-    <ClCompile Include="src\App\CheaterDatabase\CheaterDatabase.cpp" />
+    <ClCompile Include="src\App\CheaterDatabase\CheaterDatabase.cpp">
+      <ExcludedFromBuild Condition="'$(Configuration)|$(Platform)'=='ReleaseAVX2UC|x64'">true</ExcludedFromBuild>
+    </ClCompile>
     <ClCompile Include="src\App\Features\Aimbot\Aimbot.cpp" />
     <ClCompile Include="src\App\Features\Aimbot\AimbotHitscan\AimbotHitscan.cpp" />
     <ClCompile Include="src\App\Features\Aimbot\AimbotMelee\AimbotMelee.cpp" />
@@ -388,6 +442,7 @@
     <ClCompile Include="src\App\Features\AutoUberPop\AutoUberPop.cpp" />
     <ClCompile Include="src\App\Features\AutoQueue\AutoQueue.cpp" />
     <ClCompile Include="src\App\Features\AutoVote\AutoVote.cpp" />
+    <ClCompile Include="src\App\Features\Binds\Binds.cpp" />
     <ClCompile Include="src\App\Features\PacMan\PacMan.cpp" />
     <ClCompile Include="src\App\Features\Achievements\Achievements.cpp" />
     <ClCompile Include="src\App\Features\ChatESP\ChatESP.cpp" />
@@ -418,13 +473,25 @@
     <ClCompile Include="src\App\Features\NavBot\NavEngine\NavEngine.cpp" />
     <ClCompile Include="src\App\Features\MovementSimulation\MovementSimulation.cpp" />
     <ClCompile Include="src\App\Features\MoveSimDebug\MoveSimDebug.cpp" />
-    <ClCompile Include="src\App\Features\NecroNet\NecroNet.cpp" />
-    <ClCompile Include="src\App\Features\NecroNet\NetAvatar.cpp" />
-    <ClCompile Include="src\App\Features\NecroNet\NetClient.cpp" />
-    <ClCompile Include="src\App\Features\NecroNet\NetCrypto.cpp" />
-    <ClCompile Include="src\App\Features\NecroNet\NetJson.cpp" />
+    <ClCompile Include="src\App\Features\NecroNet\NecroNet.cpp">
+      <ExcludedFromBuild Condition="'$(Configuration)|$(Platform)'=='ReleaseAVX2UC|x64'">true</ExcludedFromBuild>
+    </ClCompile>
+    <ClCompile Include="src\App\Features\NecroNet\NetAvatar.cpp">
+      <ExcludedFromBuild Condition="'$(Configuration)|$(Platform)'=='ReleaseAVX2UC|x64'">true</ExcludedFromBuild>
+    </ClCompile>
+    <ClCompile Include="src\App\Features\NecroNet\NetClient.cpp">
+      <ExcludedFromBuild Condition="'$(Configuration)|$(Platform)'=='ReleaseAVX2UC|x64'">true</ExcludedFromBuild>
+    </ClCompile>
+    <ClCompile Include="src\App\Features\NecroNet\NetCrypto.cpp">
+      <ExcludedFromBuild Condition="'$(Configuration)|$(Platform)'=='ReleaseAVX2UC|x64'">true</ExcludedFromBuild>
+    </ClCompile>
+    <ClCompile Include="src\App\Features\NecroNet\NetJson.cpp">
+      <ExcludedFromBuild Condition="'$(Configuration)|$(Platform)'=='ReleaseAVX2UC|x64'">true</ExcludedFromBuild>
+    </ClCompile>
     <ClCompile Include="src\App\Features\NecroNet\NetSteam.cpp" />
-    <ClCompile Include="src\App\Features\NecroNet\NetStore.cpp" />
+    <ClCompile Include="src\App\Features\NecroNet\NetStore.cpp">
+      <ExcludedFromBuild Condition="'$(Configuration)|$(Platform)'=='ReleaseAVX2UC|x64'">true</ExcludedFromBuild>
+    </ClCompile>
     <ClCompile Include="src\App\Features\NetworkFix\NetworkFix.cpp" />
     <ClCompile Include="src\App\Features\Networking\Networking.cpp" />
     <ClCompile Include="src\App\Features\Outlines\Outlines.cpp" />
@@ -611,6 +678,7 @@
     <ClInclude Include="src\App\Features\AutoUberPop\AutoUberPop.h" />
     <ClInclude Include="src\App\Features\AutoQueue\AutoQueue.h" />
     <ClInclude Include="src\App\Features\AutoVote\AutoVote.h" />
+    <ClInclude Include="src\App\Features\Binds\Binds.h" />
     <ClInclude Include="src\App\Features\PacMan\PacMan.h" />
     <ClInclude Include="src\App\Features\PacMan\PacManSoundsData.h" />
     <ClInclude Include="src\App\Features\CFG.h" />

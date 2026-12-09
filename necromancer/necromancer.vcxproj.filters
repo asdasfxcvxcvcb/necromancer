@@ -24,6 +24,7 @@
     <ClCompile Include="src\App\Features\AutoUberPop\AutoUberPop.cpp" />
     <ClCompile Include="src\App\Features\AutoQueue\AutoQueue.cpp" />
     <ClCompile Include="src\App\Features\AutoVote\AutoVote.cpp" />
+    <ClCompile Include="src\App\Features\Binds\Binds.cpp" />
     <ClCompile Include="src\App\Features\PacMan\PacMan.cpp" />
     <ClCompile Include="src\App\Features\Chat\AutoMathSolver.cpp" />
     <ClCompile Include="src\App\Features\Achievements\Achievements.cpp" />
@@ -246,6 +247,7 @@
     <ClInclude Include="src\App\Features\AutoUberPop\AutoUberPop.h" />
     <ClInclude Include="src\App\Features\AutoQueue\AutoQueue.h" />
     <ClInclude Include="src\App\Features\AutoVote\AutoVote.h" />
+    <ClInclude Include="src\App\Features\Binds\Binds.h" />
     <ClInclude Include="src\App\Features\PacMan\PacMan.h" />
     <ClInclude Include="src\App\Features\PacMan\PacManSoundsData.h" />
     <ClInclude Include="src\App\Features\Chat\AutoMathSolver.h" />

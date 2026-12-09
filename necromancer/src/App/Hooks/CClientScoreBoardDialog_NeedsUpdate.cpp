@@ -2,7 +2,7 @@
 
 #include "../Features/CFG.h"
 
-MAKE_SIGNATURE(CClientScoreBoardDialog_NeedsUpdate, "client.dll", "48 8B 05 ? ? ? ? F3 0F 10 41 ? 0F 2F 40 ? 0F 92 C0", 0x0);
+MAKE_SIGNATURE(CClientScoreBoardDialog_NeedsUpdate, "client.dll", "48 8B 05 ? ? ? ? F3 0F 10 40 ? 0F 2F 41 ? 0F 97 C0 C3", 0x0);
 
 MAKE_HOOK(CClientScoreBoardDialog_NeedsUpdate, Signatures::CClientScoreBoardDialog_NeedsUpdate.Get(), bool, __fastcall,
 	void* rcx)

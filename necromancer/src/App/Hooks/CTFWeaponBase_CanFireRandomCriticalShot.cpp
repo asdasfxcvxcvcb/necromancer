@@ -1,7 +1,7 @@
 #include "../../SDK/SDK.h"
 #include "../Features/Crits/Crits.h"
 
-MAKE_SIGNATURE(CTFWeaponBase_CanFireRandomCriticalShot, "client.dll", "F3 0F 58 0D ? ? ? ? 0F 2F 89", 0x0);
+MAKE_SIGNATURE(CTFWeaponBase_CanFireRandomCriticalShot, "client.dll", "F3 0F 58 0D ? ? ? ? F3 0F 10 81 ? ? ? ? 0F 2F C1 0F 96 C0 C3", 0x0);
 
 MAKE_HOOK(
 	CTFWeaponBase_CanFireRandomCriticalShot, Signatures::CTFWeaponBase_CanFireRandomCriticalShot.Get(), bool, __fastcall,

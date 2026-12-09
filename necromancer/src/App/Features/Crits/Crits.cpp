@@ -3,7 +3,7 @@
 #include "../CFG.h"
 #include "../Menu/Menu.h"
 
-MAKE_SIGNATURE(CTFPlayerShared_UpdateCritBoostEffect, "client.dll", "48 8B C4 48 89 58 ? 48 89 70 ? 48 89 78 ? 41 56 48 81 EC ? ? ? ? 48 89 68", 0x0);
+MAKE_SIGNATURE(CTFPlayerShared_UpdateCritBoostEffect, "client.dll", "48 8B C4 48 89 58 ? 48 89 70 ? 48 89 78 ? 41 56 48 81 EC ? ? ? ? 0F 29 78 ? 48 8B F1 48 89 68 ?", 0x0);
 
 int CCritHack::CommandToSeed(int iCommandNumber)
 {

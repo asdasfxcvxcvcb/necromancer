@@ -4,6 +4,7 @@
 #include <string>
 
 bool RefreshSteamSession();
+uint64_t GetLocalSteamId64();
 
 class INetSteamUser
 {

@@ -2,7 +2,7 @@
 
 #include "../Features/TickbaseManip/TickbaseManip.h"
 
-MAKE_SIGNATURE(CBaseViewModel_Interpolate, "client.dll", "48 8B C4 48 89 58 ? 48 89 68 ? 48 89 70 ? 48 89 78 ? 41 56 48 83 EC ? 0F 29 70 ? 33 FF", 0x0);
+MAKE_SIGNATURE(CBaseViewModel_Interpolate, "client.dll", "48 8B C4 48 89 58 ? 48 89 68 ? 48 89 70 ? 48 89 78 ? 41 56 48 83 EC ? 0F 29 70 ? 33 F6 48 8B D9 0F 29 78 ? 0F 28 F9", 0x0);
 
 MAKE_HOOK(CBaseViewModel_Interpolate, Signatures::CBaseViewModel_Interpolate.Get(), bool, __fastcall,
 	void* ecx, float& currentTime)
