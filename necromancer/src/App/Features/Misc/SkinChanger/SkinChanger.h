@@ -3,7 +3,7 @@
 #include "../../../../SDK/SDK.h"
 
 MAKE_SIGNATURE(GetItemSystem, "client.dll", "48 83 EC ? 48 8B 05 ? ? ? ? 48 85 C0 75 ? B9 ? ? ? ? 48 89 5C 24 ? E8 ? ? ? ? 48 8B D8", 0x0);
-MAKE_SIGNATURE(CEconItemSchema_GetAttributeDefinition, "client.dll", "85 D2 78 16 3B 91 E8 02 00 00 7D 0E 48 8B 81 D8 02 00 00 8B D2 48 8B 04 D0 C3", 0x0);
+MAKE_SIGNATURE(CEconItemSchema_GetAttributeDefinition, "client.dll", "85 D2 78 16 3B 91 18 03 00 00 7D 0E 48 8B 81 08 03 00 00 8B D2 48 8B 04 D0 C3", 0x0);
 MAKE_SIGNATURE(CAttributeList_SetRuntimeAttributeValue, "client.dll", "48 89 5C 24 ? 55 56 57 48 8B EC 48 83 EC ? 44 8B 49", 0x0);
 MAKE_SIGNATURE(CEconItemSchema_GetItemDefinition, "client.dll", "89 54 24 ? 53 48 83 EC ? 48 8B D9 48 8D 54 24 ? 48 81 C1 ? ? ? ? E8 ? ? ? ? 85 C0", 0x0);
 MAKE_SIGNATURE(CEconItemView_GetSkin, "client.dll", "48 89 6C 24 ? 48 89 74 24 ? 57 48 83 EC 30 48 63 FA", 0x0);
