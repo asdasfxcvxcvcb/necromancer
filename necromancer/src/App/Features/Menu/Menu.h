@@ -4,6 +4,7 @@
 #include "MenuAnimations.h"
 #include "MenuScale.h"
 #include <chrono>
+#include <cstdint>
 #include <unordered_map>
 
 // Draggable GroupBox system
@@ -42,6 +43,91 @@ struct DraggableGroupBox_t
 		int m_nSide = 0;
 	};
 
+// Widget popup/drag states. The proxy keeps the existing m_mapStates[&var]
+// read/write syntax while maintaining enough bookkeeping for constant-time
+// "is another widget active?" checks in the per-frame hover path.
+class CMenuWidgetStates
+{
+	std::unordered_map<void *, bool> m_mapStates;
+	int m_nActiveCount = 0;
+	void *m_pActiveKey = nullptr;
+
+	bool Get(void *pKey)
+	{
+		return m_mapStates.try_emplace(pKey, false).first->second;
+	}
+
+public:
+	class Proxy
+	{
+		CMenuWidgetStates *m_pOwner;
+		void *m_pKey;
+
+	public:
+		Proxy(CMenuWidgetStates *pOwner, void *pKey) : m_pOwner(pOwner), m_pKey(pKey) {}
+		operator bool() const { return m_pOwner->Get(m_pKey); }
+		Proxy &operator=(bool bActive)
+		{
+			m_pOwner->Set(m_pKey, bActive);
+			return *this;
+		}
+	};
+
+	Proxy operator[](void *pKey) { return Proxy(this, pKey); }
+
+	void Set(void *pKey, bool bActive)
+	{
+		auto it = m_mapStates.try_emplace(pKey, false).first;
+		if (it->second == bActive)
+			return;
+		it->second = bActive;
+		if (bActive)
+		{
+			++m_nActiveCount;
+			m_pActiveKey = pKey;
+			return;
+		}
+
+		--m_nActiveCount;
+		if (m_pActiveKey == pKey)
+			m_pActiveKey = nullptr;
+		if (m_nActiveCount == 1 && !m_pActiveKey)
+		{
+			for (const auto &state : m_mapStates)
+			{
+				if (state.second)
+				{
+					m_pActiveKey = state.first;
+					break;
+				}
+			}
+		}
+	}
+
+	bool HasActive(const void *pExcept = nullptr) const
+	{
+		if (m_nActiveCount == 0)
+			return false;
+		if (m_nActiveCount > 1)
+			return true;
+		return m_pActiveKey != pExcept;
+	}
+
+	void Clear()
+	{
+		m_mapStates.clear();
+		m_nActiveCount = 0;
+		m_pActiveKey = nullptr;
+	}
+
+	// clear() remains source-compatible with the old std::map call sites.
+	void clear() { Clear(); }
+	auto begin() { return m_mapStates.begin(); }
+	auto end() { return m_mapStates.end(); }
+	auto begin() const { return m_mapStates.begin(); }
+	auto end() const { return m_mapStates.end(); }
+};
+
 class CMenu
 {
 private:
@@ -53,14 +139,14 @@ private:
 	int m_nLastButtonW = 0;
 
 	bool m_bClickConsumed = false;
-	std::map<void *, bool> m_mapStates = {};
+	CMenuWidgetStates m_mapStates;
 	float m_flLayoutScale = 1.0f;
 	
 	// Animation system
 	CAnimationController m_animator;
 	CParticleSystem m_particles;
-	std::map<std::string, float> m_buttonHoverStates;
-	std::map<std::string, float> m_buttonPressStates;
+	std::unordered_map<std::uint64_t, float> m_buttonHoverStates;
+	std::unordered_map<std::uint64_t, float> m_buttonPressStates;
 	float m_flLastFrameTime = 0.0f;
 	float m_flMenuOpenProgress = 0.0f;
 	bool m_bWasOpen = false;
@@ -119,6 +205,7 @@ private:
 	// picks - the scaled one while the layout transform is on. Measuring the
 	// plain font instead lands short and drifts carets into the letters.
 	int TextWidth(const wchar_t *wszText, EFonts eFont = EFonts::Menu) const;
+	int TextWidthUtf8(const char *szText, EFonts eFont = EFonts::Menu) const;
 	void GroupBoxStart(const char *szLabel, int nWidth);
 	void GroupBoxEnd();
 

@@ -8,6 +8,7 @@
 #include "../../../App/Features/CFG.h"
 #include <cstdint>
 #include <set>
+#include <string_view>
 
 #pragma warning (disable : 6385)
 
@@ -160,6 +161,57 @@ bool CDraw::ScreenPosition(const Vec3 &vPoint, Vec3 &vScreen)
 	return retval;
 }
 
+namespace
+{
+	struct DrawTextSize_t
+	{
+		int m_nWidth = 0;
+		int m_nHeight = 0;
+	};
+
+	struct DrawTextHash_t
+	{
+		using is_transparent = void;
+		size_t operator()(std::wstring_view strText) const noexcept
+		{
+			return std::hash<std::wstring_view>{}(strText);
+		}
+	};
+
+	using DrawTextCache_t = std::unordered_map<std::wstring, DrawTextSize_t, DrawTextHash_t, std::equal_to<>>;
+
+	void GetDrawTextSize(const CFont &font, const wchar_t *wszText, int &nWidth, int &nHeight)
+	{
+		static std::unordered_map<DWORD, DrawTextCache_t> s_FontCaches;
+		static std::uint64_t s_nFontRevision = 0;
+		static int s_nScreenW = -1, s_nScreenH = -1;
+
+		const std::uint64_t nFontRevision = H::Fonts->GetRevision();
+		if (s_nFontRevision != nFontRevision || s_nScreenW != H::Draw->GetScreenW() || s_nScreenH != H::Draw->GetScreenH())
+		{
+			s_FontCaches.clear();
+			s_nFontRevision = nFontRevision;
+			s_nScreenW = H::Draw->GetScreenW();
+			s_nScreenH = H::Draw->GetScreenH();
+		}
+
+		auto &cache = s_FontCaches[font.m_dwFont];
+		const std::wstring_view strKey = wszText ? wszText : L"";
+		auto it = cache.find(strKey);
+		if (it == cache.end())
+		{
+			// Health, ammo, timers, and other dynamic strings must not grow this
+			// without bound. Stable text remains cached until a real font rebuild.
+			if (cache.size() >= 4096)
+				cache.clear();
+			it = cache.emplace(std::wstring(strKey), DrawTextSize_t{}).first;
+			I::MatSystemSurface->GetTextSize(font.m_dwFont, it->first.c_str(), it->second.m_nWidth, it->second.m_nHeight);
+		}
+		nWidth = it->second.m_nWidth;
+		nHeight = it->second.m_nHeight;
+	}
+}
+
 void CDraw::String(const CFont &font, int x, int y, Color_t clr, short pos, const char *str, ...)
 {
 	if (!str)
@@ -177,7 +229,7 @@ void CDraw::String(const CFont &font, int x, int y, Color_t clr, short pos, cons
 	if (pos)
 	{
 		int w = 0, h = 0;
-		I::MatSystemSurface->GetTextSize(font.m_dwFont, wstr, w, h);
+		GetDrawTextSize(font, wstr, w, h);
 
 		if (pos & POS_LEFT) { x -= w; }
 		if (pos & POS_TOP) { y -= h; }
@@ -206,7 +258,7 @@ void CDraw::String(const CFont &font, int x, int y, Color_t clr, short pos, cons
 	if (pos)
 	{
 		int w = 0, h = 0;
-		I::MatSystemSurface->GetTextSize(font.m_dwFont, wstr, w, h);
+		GetDrawTextSize(font, wstr, w, h);
 
 		if (pos & POS_LEFT) { x -= w; }
 		if (pos & POS_TOP) { y -= h; }
@@ -266,20 +318,59 @@ void CDraw::OutlinedCircle(int x, int y, int radius, int segments, Color_t clr)
 	I::MatSystemSurface->DrawOutlinedCircle(X(x), Y(y), W(radius), segments);
 }
 
+namespace
+{
+	const std::array<Vec2, 100> &GetUnitCirclePoints(int segments)
+	{
+		static std::array<std::array<Vec2, 100>, 101> s_Points = {};
+		static std::array<bool, 101> s_bInitialized = {};
+		auto &points = s_Points[segments];
+		if (!s_bInitialized[segments])
+		{
+			const float step = static_cast<float>(PI) * 2.0f / segments;
+			float a = 0.0f;
+			for (int i = 0; i < segments; i++, a += step)
+				points[i] = Vec2(cosf(a), sinf(a));
+			s_bInitialized[segments] = true;
+		}
+		return points;
+	}
+
+	const std::array<Vec2, 64> &GetRoundedRectUnitPoints()
+	{
+		static const std::array<Vec2, 64> s_Points = []
+		{
+			std::array<Vec2, 64> points = {};
+			for (int i = 0; i < 4; i++)
+			{
+				for (int j = 0; j < 16; j++)
+				{
+					const float flAngle = DEG2RAD(90.0f * i + j * 6.0f);
+					points[i * 16 + j] = Vec2(sinf(flAngle), -cosf(flAngle));
+				}
+			}
+			return points;
+		}();
+		return s_Points;
+	}
+}
+
 void CDraw::FilledCircle(int x, int y, int radius, int segments, Color_t clr)
 {
-	const float step = static_cast<float>(PI) * 2.0f / segments;
+	if (segments <= 0)
+		return;
 
 	if (segments <= 100)
 	{
+		const auto &unitPoints = GetUnitCirclePoints(segments);
 		Vertex_t vertices[100];
-		float a = 0.0f;
-		for (int i = 0; i < segments; i++, a += step)
-			vertices[i] = Vertex_t{ { radius * cosf(a) + x, radius * sinf(a) + y } };
+		for (int i = 0; i < segments; i++)
+			vertices[i] = Vertex_t{ { radius * unitPoints[i].x + x, radius * unitPoints[i].y + y } };
 		Polygon(segments, vertices, clr);
 	}
 	else
 	{
+		const float step = static_cast<float>(PI) * 2.0f / segments;
 		thread_local std::vector<Vertex_t> vertices;
 		vertices.clear();
 		vertices.reserve(segments);
@@ -351,29 +442,28 @@ void CDraw::Arc(int x, int y, int radius, float thickness, float start, float en
 	static const float flPercision = 7.2f;
 	static const float flStep = static_cast<float>(PI / 180.0f);
 
-	float flInner = radius - thickness;
-
-	for (float flAngle = start; flAngle < start + end; flAngle += flPercision)
+	const float flInner = radius - thickness;
+	const float flStartRad = start * flStep;
+	const float flStartCos = cosf(flStartRad);
+	const float flStartSin = sinf(flStartRad);
+	const auto &unitPoints = GetUnitCirclePoints(50);
+	auto Rotate = [&](const Vec2 &point)
 	{
-		float flRad = flAngle * flStep;
-		float flRad2 = (flAngle + flPercision) * flStep;
+		return Vec2{ flStartCos * point.x - flStartSin * point.y, flStartSin * point.x + flStartCos * point.y };
+	};
 
-		float flRadCos = std::cosf(flRad);
-		float flRadSin = std::sinf(flRad);
-		float flRad2Cos = std::cosf(flRad2);
-		float flRad2Sin = std::sinf(flRad2);
+	int nSegment = 0;
+	for (float flAngle = start; flAngle < start + end; flAngle += flPercision, nSegment++)
+	{
+		const Vec2 vecDirection1 = Rotate(unitPoints[nSegment % 50]);
+		const Vec2 vecDirection2 = Rotate(unitPoints[(nSegment + 1) % 50]);
+		const Vec2 vecInner1 = { x + vecDirection1.x * flInner, y + vecDirection1.y * flInner };
+		const Vec2 vecInner2 = { x + vecDirection2.x * flInner, y + vecDirection2.y * flInner };
+		const Vec2 vecOuter1 = { x + vecDirection1.x * radius, y + vecDirection1.y * radius };
+		const Vec2 vecOuter2 = { x + vecDirection2.x * radius, y + vecDirection2.y * radius };
 
-		Vec2 vecInner1 = { x + flRadCos * flInner, y + flRadSin * flInner };
-		Vec2 vecInner2 = { x + flRad2Cos * flInner, y + flRad2Sin * flInner };
-
-		Vec2 vecOuter1 = { x + flRadCos * radius, y + flRadSin * radius };
-		Vec2 vecOuter2 = { x + flRad2Cos * radius, y + flRad2Sin * radius };
-
-		Vertex_t polys1[3] = { Vertex_t{ vecOuter1 }, Vertex_t{ vecOuter2 }, Vertex_t{ vecInner1 } };
-		Polygon(sizeof(polys1) / sizeof(Vertex_t), polys1, clr);
-
-		Vertex_t polys2[3] = { Vertex_t{ vecInner1 }, Vertex_t{ vecOuter2 }, Vertex_t{ vecInner2 } };
-		Polygon(sizeof(polys2) / sizeof(Vertex_t), polys2, clr);
+		Vertex_t poly[4] = { Vertex_t{ vecOuter1 }, Vertex_t{ vecOuter2 }, Vertex_t{ vecInner2 }, Vertex_t{ vecInner1 } };
+		Polygon(4, poly, clr);
 	}
 }
 
@@ -391,17 +481,16 @@ void CDraw::EndClipping()
 void CDraw::FillRectRounded(int x, int y, int w, int h, int radius, Color_t col)
 {
 	Vertex_t round[64] = {};
+	const auto &unitPoints = GetRoundedRectUnitPoints();
 
 	for (int i = 0; i < 4; i++)
 	{
-		int _x = x + ((i < 2) ? (w - radius) : radius);
-		int _y = y + ((i % 3) ? (h - radius) : radius);
-
-		float a = 90.0f * i;
-
-		for (int j = 0; j < 16; j++) {
-			float _a = DEG2RAD(a + j * 6.0f);
-			round[(i * 16) + j] = Vertex_t(Vector2D(_x + radius * sinf(_a), _y - radius * cosf(_a)));
+		const int nCenterX = x + ((i < 2) ? (w - radius) : radius);
+		const int nCenterY = y + ((i % 3) ? (h - radius) : radius);
+		for (int j = 0; j < 16; j++)
+		{
+			const Vec2 &point = unitPoints[i * 16 + j];
+			round[i * 16 + j] = Vertex_t(Vector2D(nCenterX + radius * point.x, nCenterY + radius * point.y));
 		}
 	}
 

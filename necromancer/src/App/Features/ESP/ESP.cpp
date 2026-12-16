@@ -5,10 +5,65 @@
 #include "../VisualUtils/VisualUtils.h"
 #include "../Players/Players.h"
 #include "../MovementSimulation/MovementSimulation.h"
+#include <unordered_map>
 
 constexpr int SPACING_X = 2;
 constexpr int SPACING_Y = 2;
 constexpr Color_t WHITE = {220, 220, 220, 255};
+
+namespace
+{
+	struct ESPWideText_t
+	{
+		std::string m_strSource;
+		std::wstring m_strWide;
+	};
+
+	struct ESPPlayerTextCache_t
+	{
+		ESPWideText_t m_Name;
+		ESPWideText_t m_Weapon;
+		const void *m_pActiveWeapon = nullptr;
+		int m_nWeaponDefinition = -1;
+		int m_nWeaponID = -1;
+		bool m_bWeaponInitialized = false;
+	};
+
+	ESPPlayerTextCache_t &GetESPPlayerTextCache(int nPlayerIndex)
+	{
+		static std::unordered_map<int, ESPPlayerTextCache_t> s_PlayerText;
+		return s_PlayerText.try_emplace(nPlayerIndex).first->second;
+	}
+
+	const wchar_t *UpdateESPWideText(ESPWideText_t &cache, const char *szText)
+	{
+		const char *szSafeText = szText ? szText : "";
+		if (cache.m_strSource != szSafeText)
+		{
+			cache.m_strSource = szSafeText;
+			cache.m_strWide = Utils::ConvertUtf8ToWide(szSafeText);
+		}
+		return cache.m_strWide.c_str();
+	}
+
+	const wchar_t *GetESPWeaponText(C_TFPlayer *pPlayer, ESPPlayerTextCache_t &cache)
+	{
+		const auto pWeaponEntity = pPlayer->m_hActiveWeapon().Get();
+		const auto pWeapon = pWeaponEntity ? pWeaponEntity->As<C_TFWeaponBase>() : nullptr;
+		const int nWeaponDefinition = pWeapon ? pWeapon->m_iItemDefinitionIndex() : -1;
+		const int nWeaponID = pWeapon ? pWeapon->GetWeaponID() : -1;
+		if (!cache.m_bWeaponInitialized || cache.m_pActiveWeapon != pWeapon
+			|| cache.m_nWeaponDefinition != nWeaponDefinition || cache.m_nWeaponID != nWeaponID)
+		{
+			cache.m_bWeaponInitialized = true;
+			cache.m_pActiveWeapon = pWeapon;
+			cache.m_nWeaponDefinition = nWeaponDefinition;
+			cache.m_nWeaponID = nWeaponID;
+			UpdateESPWideText(cache.m_Weapon, pPlayer->GetWeaponName());
+		}
+		return cache.m_Weapon.m_strWide.c_str();
+	}
+}
 
 // TODO: These utility functions should be moved somewhere else
 
@@ -454,7 +509,7 @@ void CESP::Run()
 					y + h + nFontCondsTall,
 					nameColor,
 					POS_CENTERXY,
-					Utils::ConvertUtf8ToWide(pPlayer->GetWeaponName()).c_str()
+					GetESPWeaponText(pPlayer, GetESPPlayerTextCache(nPlayerIndex))
 				);
 			}
 
@@ -471,7 +526,7 @@ void CESP::Run()
 						(y - (nFontSmallTall - 1)) - SPACING_Y,
 						nameColor,
 						POS_CENTERX,
-						Utils::ConvertUtf8ToWide(PlayerInfo.name).c_str()
+						UpdateESPWideText(GetESPPlayerTextCache(nPlayerIndex).m_Name, PlayerInfo.name)
 					);
 				}
 			}

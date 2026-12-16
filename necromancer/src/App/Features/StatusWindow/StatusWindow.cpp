@@ -17,6 +17,7 @@
 #include <cmath>
 #include <cstring>
 #include <cstdlib>
+#include <string_view>
 
 constexpr float ACTION_LATCH_TIME = 0.75f;
 constexpr float MULTIKILL_WINDOW = 3.0f;
@@ -24,6 +25,107 @@ constexpr float HEALKILL_WINDOW = 4.0f;
 constexpr float SPREE_TIME = 2.8f;
 constexpr float CHAOS_TIME = 4.0f;
 constexpr float CHAOS_WINDOW = 1.0f;
+
+struct StatusTextLayout_t
+{
+	bool m_bInitialized = false;
+	DWORD m_dwFont = 0;
+	std::wstring m_strWide;
+	std::array<int, 64> m_nCharWidths = {};
+	int m_nWidth = 0;
+	int m_nHeight = 0;
+};
+
+struct StatusTextHash_t
+{
+	using is_transparent = void;
+	size_t operator()(std::string_view strText) const noexcept
+	{
+		return std::hash<std::string_view>{}(strText);
+	}
+};
+
+static const StatusTextLayout_t &GetStatusTextLayout(const CFont &font, const char *pszText)
+{
+	static std::unordered_map<std::string, StatusTextLayout_t, StatusTextHash_t, std::equal_to<>> s_Cache;
+	static std::uint64_t s_nFontRevision = 0;
+	static int s_nScreenW = -1, s_nScreenH = -1;
+	const std::uint64_t nFontRevision = H::Fonts->GetRevision();
+	if (s_nFontRevision != nFontRevision || s_nScreenW != H::Draw->GetScreenW() || s_nScreenH != H::Draw->GetScreenH())
+	{
+		s_Cache.clear();
+		s_nFontRevision = nFontRevision;
+		s_nScreenW = H::Draw->GetScreenW();
+		s_nScreenH = H::Draw->GetScreenH();
+	}
+
+	const std::string_view strKey = pszText ? pszText : "";
+	auto it = s_Cache.find(strKey);
+	if (it == s_Cache.end())
+	{
+		if (s_Cache.size() >= 256)
+			s_Cache.clear();
+		it = s_Cache.emplace(std::string(strKey), StatusTextLayout_t{}).first;
+	}
+
+	auto &layout = it->second;
+	if (!layout.m_bInitialized || layout.m_dwFont != font.m_dwFont)
+	{
+		layout.m_bInitialized = true;
+		layout.m_dwFont = font.m_dwFont;
+		layout.m_strWide.resize(it->first.size());
+		for (size_t n = 0; n < it->first.size(); n++)
+			layout.m_strWide[n] = static_cast<wchar_t>(static_cast<unsigned char>(it->first[n]));
+		I::MatSystemSurface->GetTextSize(font.m_dwFont, layout.m_strWide.c_str(), layout.m_nWidth, layout.m_nHeight);
+		for (size_t n = 0; n < layout.m_strWide.size(); n++)
+		{
+			const wchar_t wszOne[2] = { layout.m_strWide[n], L'\0' };
+			int nCharH = 0;
+			I::MatSystemSurface->GetTextSize(font.m_dwFont, wszOne, layout.m_nCharWidths[n], nCharH);
+		}
+	}
+	return layout;
+}
+
+struct StatusPixelRun_t
+{
+	uint8_t m_nX = 0;
+	uint8_t m_nY = 0;
+	uint8_t m_nWidth = 0;
+	uint8_t m_nColor = 0;
+};
+
+static const std::vector<StatusPixelRun_t> &GetStatusPixelRuns(const char *const *pszRows)
+{
+	static std::unordered_map<const char *const *, std::vector<StatusPixelRun_t>> s_Cache;
+	auto it = s_Cache.find(pszRows);
+	if (it != s_Cache.end())
+		return it->second;
+	if (s_Cache.size() >= 256)
+		s_Cache.clear();
+
+	std::vector<StatusPixelRun_t> vecRuns;
+	for (int y = 0; y < 24; y++)
+	{
+		const char *pszRow = pszRows[y];
+		int x = 0;
+		while (x < 26)
+		{
+			const char c = pszRow[x];
+			if (c == '.')
+			{
+				x++;
+				continue;
+			}
+			int nWidth = 1;
+			while (x + nWidth < 26 && pszRow[x + nWidth] == c)
+				nWidth++;
+			vecRuns.push_back({ static_cast<uint8_t>(x), static_cast<uint8_t>(y), static_cast<uint8_t>(nWidth), static_cast<uint8_t>(c - 'a') });
+			x += nWidth;
+		}
+	}
+	return s_Cache.emplace(pszRows, std::move(vecRuns)).first->second;
+}
 
 static Color_t HueColor(float flPhase, byte nAlpha)
 {
@@ -2591,24 +2693,10 @@ void CStatusWindow::DrawKillAnim(int iAnim, int ax, int ay, int aw, int ah, floa
 
 	auto PXR = [&](const char* const* pszRows, const Color_t* pPal, int nOffX, int nOffY)
 	{
-		for (int y = 0; y < 24; y++)
+		const auto &vecRuns = GetStatusPixelRuns(pszRows);
+		for (const auto &run : vecRuns)
 		{
-			const char* pszRow = pszRows[y];
-			int x = 0;
-			while (x < 26)
-			{
-				const char c = pszRow[x];
-				if (c == '.')
-				{
-					x++;
-					continue;
-				}
-				int w = 1;
-				while (x + w < 26 && pszRow[x + w] == c)
-					w++;
-				H::Draw->Rect(ax + 16 + nOffX + x * 2, ay + 6 + nOffY + y * 2, w * 2, 2, pPal[c - 'a']);
-				x += w;
-			}
+			H::Draw->Rect(ax + 16 + nOffX + run.m_nX * 2, ay + 6 + nOffY + run.m_nY * 2, run.m_nWidth * 2, 2, pPal[run.m_nColor]);
 		}
 	};
 
@@ -3074,19 +3162,13 @@ void CStatusWindow::DrawScrambledText(const CFont& font, int nX, int nY, Color_t
 	if (!nLen || nLen >= 64)
 		return;
 
-	wchar_t wszFull[64] = {};
-	for (size_t n = 0; n < nLen; n++)
-		wszFull[n] = static_cast<wchar_t>(static_cast<unsigned char>(pszText[n]));
-
-	int w = 0, h = 0;
-	I::MatSystemSurface->GetTextSize(font.m_dwFont, wszFull, w, h);
-
+	const auto &layout = GetStatusTextLayout(font, pszText);
 	if (nAlign == 1)
-		nX -= w / 2;
+		nX -= layout.m_nWidth / 2;
 	else if (nAlign == 2)
-		nX -= w;
+		nX -= layout.m_nWidth;
 
-	nY -= h / 2;
+	nY -= layout.m_nHeight / 2;
 
 	const int nJitterX = static_cast<int>(std::sin(I::GlobalVars->realtime * 31.0f + flPhase) * 2.0f);
 	const int nJitterY = static_cast<int>(std::cos(I::GlobalVars->realtime * 43.0f + flPhase) * 2.0f);
@@ -3095,11 +3177,7 @@ void CStatusWindow::DrawScrambledText(const CFont& font, int nX, int nY, Color_t
 	{
 		const char c = (rand() % 4 == 0) ? szGlitch[rand() % (sizeof(szGlitch) - 1)] : pszText[n];
 		H::Draw->String(font, nX + nJitterX, nY + nJitterY, tColor, POS_DEFAULT, L"%lc", static_cast<wchar_t>(static_cast<unsigned char>(c)));
-
-		const wchar_t wszOne[2] = { static_cast<wchar_t>(static_cast<unsigned char>(pszText[n])), L'\0' };
-		int nCharW = 0, nCharH = 0;
-		I::MatSystemSurface->GetTextSize(font.m_dwFont, wszOne, nCharW, nCharH);
-		nX += nCharW;
+		nX += layout.m_nCharWidths[n];
 	}
 }
 
@@ -3109,28 +3187,18 @@ void CStatusWindow::DrawRainbowText(const CFont& font, int nX, int nY, const cha
 	if (!nLen || nLen >= 64)
 		return;
 
-	wchar_t wszFull[64] = {};
-	for (size_t n = 0; n < nLen; n++)
-		wszFull[n] = static_cast<wchar_t>(static_cast<unsigned char>(pszText[n]));
-
-	int w = 0, h = 0;
-	I::MatSystemSurface->GetTextSize(font.m_dwFont, wszFull, w, h);
-
+	const auto &layout = GetStatusTextLayout(font, pszText);
 	if (nAlign == 1)
-		nX -= w / 2;
+		nX -= layout.m_nWidth / 2;
 	else if (nAlign == 2)
-		nX -= w;
+		nX -= layout.m_nWidth;
 
-	nY -= h / 2;
+	nY -= layout.m_nHeight / 2;
 
 	for (size_t n = 0; n < nLen; n++)
 	{
 		const Color_t tLetter = HueColor(flNow * 2.0f + n * 0.35f, 255);
-		H::Draw->String(font, nX, nY, tLetter, POS_DEFAULT, L"%lc", wszFull[n]);
-
-		const wchar_t wszOne[2] = { wszFull[n], L'\0' };
-		int nCharW = 0, nCharH = 0;
-		I::MatSystemSurface->GetTextSize(font.m_dwFont, wszOne, nCharW, nCharH);
-		nX += nCharW;
+		H::Draw->String(font, nX, nY, tLetter, POS_DEFAULT, L"%lc", layout.m_strWide[n]);
+		nX += layout.m_nCharWidths[n];
 	}
 }

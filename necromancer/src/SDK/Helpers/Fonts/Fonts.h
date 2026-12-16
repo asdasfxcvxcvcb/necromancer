@@ -1,6 +1,8 @@
 #pragma once
 
 #include "../../TF2/IMatSystemSurface.h"
+#include <array>
+#include <cstdint>
 
 enum class EFonts
 {
@@ -11,7 +13,8 @@ enum class EFonts
 	ChatESP_Medium,
 	ChatESP_Small,
 	StatusAnnounce,
-	NecroNet
+	NecroNet,
+	COUNT
 };
 
 class CFont
@@ -26,11 +29,12 @@ public:
 class CFontManager
 {
 private:
-	std::map<EFonts, CFont> m_mapFonts = {};
+	std::array<CFont, static_cast<size_t>(EFonts::COUNT)> m_Fonts = {};
 	bool m_bInitialized = false;
 	bool m_bDirty = true;
 	int m_nLastScreenW = 0;
 	int m_nLastScreenH = 0;
+	std::uint64_t m_nRevision = 0;
 
 	void Rebuild();
 
@@ -40,6 +44,7 @@ public:
 	void Invalidate();
 	void UpdateCritIndicatorFont(int nSizePercent);
 	const CFont &Get(EFonts eFont);
+	std::uint64_t GetRevision() const { return m_nRevision; }
 };
 
 MAKE_SINGLETON_SCOPED(CFontManager, Fonts, H);

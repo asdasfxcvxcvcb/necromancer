@@ -22,6 +22,8 @@
 #include <filesystem>
 #include <fstream>
 #include <map>
+#include <array>
+#include <string_view>
 #include <cctype>
 #include <commdlg.h>
 #pragma comment(lib, "comdlg32.lib")
@@ -75,6 +77,214 @@ static std::string NetEscapeLabel(const std::string &strIn)
 		else strOut += ch;
 	}
 	return strOut;
+}
+
+// Hash the widget identity without temporary std::strings or string-tree
+// lookups. Screen coordinates are deliberately excluded: moving the menu must
+// not create hundreds of new animation entries and rehash the maps mid-drag.
+static std::uint64_t MenuWidgetKey(const char *szPrefix, const char *szLabel, const void *pIdentity = nullptr)
+{
+	std::uint64_t nHash = 14695981039346656037ull;
+	constexpr std::uint64_t nPrime = 1099511628211ull;
+	auto MixString = [&](const char *szText)
+	{
+		if (!szText)
+			return;
+		while (*szText)
+		{
+			nHash ^= static_cast<unsigned char>(*szText++);
+			nHash *= nPrime;
+		}
+		nHash ^= 0xffu;
+		nHash *= nPrime;
+	};
+	MixString(szPrefix);
+	MixString(szLabel);
+	if (pIdentity)
+	{
+		// Config-variable addresses distinguish identical labels without tying
+		// animation state to a screen position or a temporary widget object.
+		const std::uintptr_t nIdentity = reinterpret_cast<std::uintptr_t>(pIdentity);
+		for (size_t nByte = 0; nByte < sizeof(nIdentity); nByte++)
+		{
+			nHash ^= static_cast<unsigned char>(nIdentity >> (nByte * 8));
+			nHash *= nPrime;
+		}
+	}
+	return nHash;
+}
+
+struct MenuTextCacheEntry_t
+{
+	bool m_bInitialized = false;
+	DWORD m_dwFont = 0;
+	DWORD m_dwScaledFont = 0;
+	std::wstring m_strWide;
+	int m_nWidth = 0, m_nHeight = 0;
+	int m_nScaledWidth = 0, m_nScaledHeight = 0;
+};
+
+struct MenuTextHash_t
+{
+	using is_transparent = void;
+	size_t operator()(std::string_view strText) const noexcept
+	{
+		return std::hash<std::string_view>{}(strText);
+	}
+};
+
+using MenuTextCache_t = std::unordered_map<std::string, MenuTextCacheEntry_t, MenuTextHash_t, std::equal_to<>>;
+
+static const MenuTextCacheEntry_t &GetMenuTextEntry(const char *szText, EFonts eFont)
+{
+	static std::array<MenuTextCache_t, static_cast<size_t>(EFonts::COUNT)> s_TextCaches;
+	// Font handles survive a resolution change even though the scaled glyph set
+	// does not, so handles alone cannot invalidate the scaled measurements.
+	static int s_nCacheScreenW = -1, s_nCacheScreenH = -1;
+	const int nScreenW = H::Draw->GetScreenW(), nScreenH = H::Draw->GetScreenH();
+	if (s_nCacheScreenW != nScreenW || s_nCacheScreenH != nScreenH)
+	{
+		for (auto &textCache : s_TextCaches)
+			textCache.clear();
+		s_nCacheScreenW = nScreenW;
+		s_nCacheScreenH = nScreenH;
+	}
+	auto &cache = s_TextCaches[static_cast<size_t>(eFont)];
+	const char *szSafeText = szText ? szText : "";
+	const std::string_view strKey = szSafeText;
+	auto it = cache.find(strKey);
+	if (it == cache.end())
+	{
+		// Caret prefixes and other changing text must not grow this without bound.
+		if (cache.size() >= 2048)
+			cache.clear();
+		it = cache.emplace(std::string(strKey), MenuTextCacheEntry_t{}).first;
+	}
+
+	const CFont &font = H::Fonts->Get(eFont);
+	auto &entry = it->second;
+	if (!entry.m_bInitialized || entry.m_dwFont != font.m_dwFont || entry.m_dwScaledFont != font.m_dwScaledFont)
+	{
+		entry.m_bInitialized = true;
+		entry.m_dwFont = font.m_dwFont;
+		entry.m_dwScaledFont = font.m_dwScaledFont;
+		entry.m_strWide = Utils::ConvertUtf8ToWide(szSafeText);
+		I::MatSystemSurface->GetTextSize(font.m_dwFont, entry.m_strWide.c_str(), entry.m_nWidth, entry.m_nHeight);
+		entry.m_nScaledWidth = entry.m_nWidth;
+		entry.m_nScaledHeight = entry.m_nHeight;
+		if (font.m_dwScaledFont)
+			I::MatSystemSurface->GetTextSize(font.m_dwScaledFont, entry.m_strWide.c_str(), entry.m_nScaledWidth, entry.m_nScaledHeight);
+	}
+	return entry;
+}
+
+static void MenuTextSize(const char *szText, int &nWidth, int &nHeight, EFonts eFont = EFonts::Menu)
+{
+	const auto &entry = GetMenuTextEntry(szText, eFont);
+	nWidth = entry.m_nWidth;
+	nHeight = entry.m_nHeight;
+}
+
+struct MenuWrappedText_t
+{
+	std::vector<std::string> m_vecLines;
+	std::vector<size_t> m_vecByteStarts;
+};
+
+struct MenuWrapEntry_t
+{
+	int m_nMaxW = 0;
+	int m_nMaxLines = 0;
+	EFonts m_eFont = EFonts::Menu;
+	bool m_bScaledFont = false;
+	float m_flLayoutScale = 1.0f;
+	std::shared_ptr<const MenuWrappedText_t> m_pText;
+};
+
+using MenuWrapCache_t = std::unordered_map<std::string, std::vector<MenuWrapEntry_t>, MenuTextHash_t, std::equal_to<>>;
+
+static std::shared_ptr<const MenuWrappedText_t> GetWrappedMenuText(const std::string &strText, int nMaxW, int nMaxLines, EFonts eFont = EFonts::Menu, bool bLayoutFont = false)
+{
+	static MenuWrapCache_t s_Cache;
+	static size_t s_nEntryCount = 0;
+	static std::uint64_t s_nFontRevision = 0;
+	static int s_nScreenW = -1, s_nScreenH = -1;
+	static float s_flLayoutScale = -1.0f;
+
+	const float flLayoutScale = F::Menu->GetLayoutScale();
+	const std::uint64_t nFontRevision = H::Fonts->GetRevision();
+	if (s_nFontRevision != nFontRevision || s_nScreenW != H::Draw->GetScreenW() || s_nScreenH != H::Draw->GetScreenH() || s_flLayoutScale != flLayoutScale)
+	{
+		s_Cache.clear();
+		s_nEntryCount = 0;
+		s_nFontRevision = nFontRevision;
+		s_nScreenW = H::Draw->GetScreenW();
+		s_nScreenH = H::Draw->GetScreenH();
+		s_flLayoutScale = flLayoutScale;
+	}
+
+	const CFont &font = H::Fonts->Get(eFont);
+	const bool bScaledFont = bLayoutFont && H::Draw->IsTransformed() && font.m_dwScaledFont && flLayoutScale > 0.0f;
+	const std::string_view strKey = strText;
+	auto it = s_Cache.find(strKey);
+	if (it != s_Cache.end())
+	{
+		for (const auto &entry : it->second)
+		{
+			if (entry.m_nMaxW == nMaxW && entry.m_nMaxLines == nMaxLines && entry.m_eFont == eFont
+				&& entry.m_bScaledFont == bScaledFont && entry.m_flLayoutScale == flLayoutScale)
+				return entry.m_pText;
+		}
+	}
+
+	auto result = std::make_shared<MenuWrappedText_t>();
+	auto Measure = [&](const std::string &strLine)
+	{
+		const auto &entry = GetMenuTextEntry(strLine.c_str(), eFont);
+		return bScaledFont ? static_cast<int>(std::lround(entry.m_nScaledWidth / flLayoutScale)) : entry.m_nWidth;
+	};
+
+	size_t nPos = 0;
+	while (nPos < strText.size() && static_cast<int>(result->m_vecLines.size()) < nMaxLines)
+	{
+		size_t nLo = 1, nHi = strText.size() - nPos, nFit = 1;
+		while (nLo <= nHi)
+		{
+			const size_t nMid = (nLo + nHi) / 2;
+			if (Measure(strText.substr(nPos, nMid)) <= nMaxW)
+			{
+				nFit = nMid;
+				nLo = nMid + 1;
+			}
+			else
+				nHi = nMid - 1;
+		}
+		size_t nTake = nFit;
+		if (nPos + nFit < strText.size())
+		{
+			const size_t nSpace = strText.find_last_of(' ', (nPos + nFit) - 1);
+			if (nSpace != std::string::npos && nSpace > nPos)
+				nTake = (nSpace - nPos) + 1;
+		}
+		while (nTake > 0 && nPos + nTake < strText.size() && (static_cast<unsigned char>(strText[nPos + nTake]) & 0xC0) == 0x80)
+			nTake--;
+		if (nTake == 0)
+			nTake = 1;
+		result->m_vecByteStarts.push_back(nPos);
+		result->m_vecLines.push_back(strText.substr(nPos, nTake));
+		nPos += nTake;
+		while (nPos < strText.size() && strText[nPos] == ' ')
+			nPos++;
+	}
+
+	if (s_nEntryCount >= 512)
+	{
+		s_Cache.clear();
+		s_nEntryCount = 0;
+	}
+	s_Cache[std::string(strKey)].push_back({ nMaxW, nMaxLines, eFont, bScaledFont, flLayoutScale, result });
+	++s_nEntryCount;
+	return result;
 }
 
 static size_t Utf8GlyphCount(const std::string &strText)
@@ -542,43 +752,10 @@ static void NetDrawOutlined(int x, int y, const Color_t &clr, const char *szText
 static void NetDrawWrapped(const std::string &strText, int x, int y, int nMaxW, int nMaxLines, const Color_t &clr)
 {
 	const auto &font = H::Fonts->Get(EFonts::Menu);
-	auto Measure = [&](const std::string &strLine) -> int {
-		int w_out = 0, h_out = 0;
-		I::MatSystemSurface->GetTextSize(font.m_dwFont, Utils::ConvertUtf8ToWide(strLine).c_str(), w_out, h_out);
-		return w_out;
-	};
-	size_t nPos = 0;
-	int nLines = 0;
-	while (nPos < strText.size() && nLines < nMaxLines)
+	const auto pWrapped = GetWrappedMenuText(strText, nMaxW, nMaxLines);
+	for (size_t nLine = 0; nLine < pWrapped->m_vecLines.size(); nLine++)
 	{
-		size_t nLo = 1, nHi = strText.size() - nPos, nFit = 1;
-		while (nLo <= nHi)
-		{
-			const size_t nMid = (nLo + nHi) / 2;
-			if (Measure(strText.substr(nPos, nMid)) <= nMaxW)
-			{
-				nFit = nMid;
-				nLo = nMid + 1;
-			}
-			else
-				nHi = nMid - 1;
-		}
-		size_t nTake = nFit;
-		if (nPos + nFit < strText.size())
-		{
-			const size_t nSpace = strText.find_last_of(' ', (nPos + nFit) - 1);
-			if (nSpace != std::string::npos && nSpace > nPos)
-				nTake = (nSpace - nPos) + 1;
-		}
-		while (nTake > 0 && nPos + nTake < strText.size() && (static_cast<unsigned char>(strText[nPos + nTake]) & 0xC0) == 0x80)
-			nTake--;
-		if (nTake == 0)
-			nTake = 1;
-		NetDrawOutlined(x, y + (nLines * (font.m_nTall + 2)), clr, NetEscapeLabel(strText.substr(nPos, nTake)).c_str());
-		nPos += nTake;
-		while (nPos < strText.size() && strText[nPos] == ' ')
-			nPos++;
-		nLines++;
+		NetDrawOutlined(x, y + (static_cast<int>(nLine) * (font.m_nTall + 2)), clr, NetEscapeLabel(pWrapped->m_vecLines[nLine]).c_str());
 	}
 }
 static uint64_t NetLocalSteamId64()
@@ -624,22 +801,8 @@ void CMenu::Drag(int &x, int &y, int w, int h, int offset_y)
 }
 bool CMenu::IsHovered(int x, int y, int w, int h, void *pVar, bool bStrict)
 {
-	if (pVar == nullptr)
-	{
-		for (const auto &State : m_mapStates)
-		{
-			if (State.second)
-				return false;
-		}
-	}
-	else
-	{
-		for (const auto &State : m_mapStates)
-		{
-			if (State.second && State.first != pVar)
-				return false;
-		}
-	}
+	if (m_mapStates.HasActive(pVar))
+		return false;
 	int mx = H::Input->GetMouseX();
 	int my = H::Input->GetMouseY();
 	if (bStrict)
@@ -1384,48 +1547,13 @@ void CMenu::DrawDescriptionPanel()
 	const int nPad = 8;
 	const int nLineH = font.m_nTall + 2;
 
-	auto Measure = [&](const std::string &strLine) -> int {
-		int w_out = 0, h_out = 0;
-		I::MatSystemSurface->GetTextSize(font.m_dwFont, Utils::ConvertUtf8ToWide(strLine).c_str(), w_out, h_out);
-		return w_out;
-	};
-	auto Wrap = [&](const std::string &strText, int nMaxW, int nMaxLines) -> std::vector<std::string> {
-		std::vector<std::string> vecLines;
-		size_t nPos = 0;
-		while (nPos < strText.size() && static_cast<int>(vecLines.size()) < nMaxLines)
-		{
-			size_t nLo = 1, nHi = strText.size() - nPos, nFit = 1;
-			while (nLo <= nHi)
-			{
-				const size_t nMid = (nLo + nHi) / 2;
-				if (Measure(strText.substr(nPos, nMid)) <= nMaxW)
-				{
-					nFit = nMid;
-					nLo = nMid + 1;
-				}
-				else nHi = nMid - 1;
-			}
-			size_t nTake = nFit;
-			if (nPos + nFit < strText.size())
-			{
-				const size_t nSpace = strText.find_last_of(' ', (nPos + nFit) - 1);
-				if (nSpace != std::string::npos && nSpace > nPos)
-					nTake = (nSpace - nPos) + 1;
-			}
-			if (nTake == 0)
-				nTake = 1;
-			vecLines.push_back(strText.substr(nPos, nTake));
-			nPos += nTake;
-			while (nPos < strText.size() && strText[nPos] == ' ')
-				nPos++;
-		}
-		return vecLines;
-	};
-
 	const int nMaxBodyLines = 7;
-	std::vector<std::string> vecBody = Wrap(m_Description.m_strBody, nPanelW - nPad * 2, nMaxBodyLines);
-	std::vector<std::string> vecHint = m_Description.m_strHint.empty() ? std::vector<std::string>() : Wrap(m_Description.m_strHint, nPanelW - nPad * 2, 2);
-	int nPanelH = nPad + nLineH + 2 + (static_cast<int>(vecBody.size()) * nLineH) + (vecHint.empty() ? 0 : nLineH * static_cast<int>(vecHint.size())) + nPad;
+	const auto pBody = GetWrappedMenuText(m_Description.m_strBody, nPanelW - nPad * 2, nMaxBodyLines);
+	std::shared_ptr<const MenuWrappedText_t> pHint;
+	if (!m_Description.m_strHint.empty())
+		pHint = GetWrappedMenuText(m_Description.m_strHint, nPanelW - nPad * 2, 2);
+	const size_t nHintLines = pHint ? pHint->m_vecLines.size() : 0;
+	int nPanelH = nPad + nLineH + 2 + (static_cast<int>(pBody->m_vecLines.size()) * nLineH) + (nHintLines == 0 ? 0 : nLineH * static_cast<int>(nHintLines)) + nPad;
 
 	int nSide = m_Description.m_nSide;
 	if (nSide == 0)
@@ -1481,15 +1609,18 @@ void CMenu::DrawDescriptionPanel()
 	H::Draw->StartClipping(nPX, nPY, nPanelW, nPanelH);
 	H::Draw->String(font, nPX + nPad, nPY + nPad, clrTitle, POS_DEFAULT, "%s", m_Description.m_strTitle.c_str());
 	int nTextY = nPY + nPad + nLineH + 2;
-	for (const auto &strLine : vecBody)
+	for (const auto &strLine : pBody->m_vecLines)
 	{
 		H::Draw->String(font, nPX + nPad, nTextY, clrBody, POS_DEFAULT, "%s", strLine.c_str());
 		nTextY += nLineH;
 	}
-	for (const auto &strLine : vecHint)
+	if (pHint)
 	{
-		H::Draw->String(font, nPX + nPad, nTextY, clrHint, POS_DEFAULT, "%s", strLine.c_str());
-		nTextY += nLineH;
+		for (const auto &strLine : pHint->m_vecLines)
+		{
+			H::Draw->String(font, nPX + nPad, nTextY, clrHint, POS_DEFAULT, "%s", strLine.c_str());
+			nTextY += nLineH;
+		}
 	}
 	H::Draw->EndClipping();
 }
@@ -1504,7 +1635,7 @@ void CMenu::GroupBoxStart(const char *szLabel, int nWidth)
 	int w = nWidth;
 	int nTextW = [&]() -> int {
 		int w_out = 0, h_out = 0;
-		I::MatSystemSurface->GetTextSize(H::Fonts->Get(EFonts::Menu).m_dwFont, Utils::ConvertUtf8ToWide(szLabel).c_str(), w_out, h_out);
+		MenuTextSize(szLabel, w_out, h_out);
 		return w_out;
 	}();
 	int nWidthRemaining = w - (nTextW + (CFG::Menu_Spacing_X * 4));
@@ -1541,20 +1672,16 @@ bool CMenu::CheckBox(const char *szLabel, bool &bVar)
 	int h = CFG::Menu_CheckBox_Height;
 	int w_with_text = [&]() -> int {
 		int w_out = 0, h_out = 0;
-		I::MatSystemSurface->GetTextSize(H::Fonts->Get(EFonts::Menu).m_dwFont, Utils::ConvertUtf8ToWide(szLabel).c_str(), w_out, h_out);
+		MenuTextSize(szLabel, w_out, h_out);
 		return w + w_out + 1;
 	}();
 	bool bHovered = IsHovered(x, y, w_with_text, h, &bVar);
 	TrackControl(szLabel, &bVar, 0, bHovered);
-	std::string checkboxId = std::string("chk_") + szLabel + "_" + std::to_string(x) + "_" + std::to_string(y);
-	if (m_buttonHoverStates.find(checkboxId) == m_buttonHoverStates.end())
-		m_buttonHoverStates[checkboxId] = 0.0f;
-	float& hoverState = m_buttonHoverStates[checkboxId];
+	const std::uint64_t nCheckboxKey = MenuWidgetKey("chk_", szLabel, &bVar);
+	float& hoverState = m_buttonHoverStates.try_emplace(nCheckboxKey, 0.0f).first->second;
 	float targetHover = bHovered ? 1.0f : 0.0f;
 	hoverState += (targetHover - hoverState) * 8.0f * I::GlobalVars->frametime;
-	if (m_buttonPressStates.find(checkboxId) == m_buttonPressStates.end())
-		m_buttonPressStates[checkboxId] = bVar ? 1.0f : 0.0f;
-	float& toggleState = m_buttonPressStates[checkboxId];
+	float& toggleState = m_buttonPressStates.try_emplace(nCheckboxKey, bVar ? 1.0f : 0.0f).first->second;
 	float targetToggle = bVar ? 1.0f : 0.0f;
 	toggleState += (targetToggle - toggleState) * 10.0f * I::GlobalVars->frametime;
 	if (bHovered && H::Input->IsPressed(VK_LBUTTON) && !m_bClickConsumed) {
@@ -1619,15 +1746,7 @@ bool CMenu::SliderFloat(const char *szLabel, float &flVar, float flMin, float fl
 	int nTextH = H::Fonts->Get(EFonts::Menu).m_nTall;
 	bool bHovered = IsHovered(x, y + (nTextH + CFG::Menu_Spacing_Y), w, h, &flVar, true);
 	TrackControl(szLabel, &flVar, 1, bHovered, nullptr, "Drag the bar; right-click steps the value.");
-	bool bAcceptsInput = [&]() -> bool
-	{
-		for (const auto &State : m_mapStates)
-		{
-			if (State.second && State.first != &flVar)
-				return false;
-		}
-		return true;
-	}();
+	const bool bAcceptsInput = !m_mapStates.HasActive(&flVar);
 	if (!m_bClickConsumed && bAcceptsInput)
 	{
 		if (H::Input->IsPressed(VK_RBUTTON))
@@ -1703,7 +1822,7 @@ bool CMenu::SliderFloat(const char *szLabel, float &flVar, float flMin, float fl
 	{
 		char szValue[48] = {};
 		snprintf(szValue, sizeof(szValue), szFormat, flVar);
-		const int nValueW = TextWidth(Utils::ConvertUtf8ToWide(szValue).c_str());
+		const int nValueW = TextWidthUtf8(szValue);
 		H::Draw->Rect(x - 1, y - 1, w + CFG::Menu_Spacing_X + nValueW + 2, nTextH + CFG::Menu_Spacing_Y + h + 2, { 0, 0, 0, 115 });
 	}
 	m_nCursorY += h + nTextH + CFG::Menu_Spacing_Y + CFG::Menu_Spacing_Y + 2;
@@ -1724,15 +1843,7 @@ bool CMenu::SliderInt(const char *szLabel, int &nVar, int nMin, int nMax, int nS
 	int nTextH = H::Fonts->Get(EFonts::Menu).m_nTall;
 	bool bHovered = IsHovered(x, y + (nTextH + CFG::Menu_Spacing_Y), w, h, &nVar, true);
 	TrackControl(szLabel, &nVar, 2, bHovered, nullptr, "Drag the bar; right-click steps the value.");
-	bool bAcceptsInput = [&]() -> bool
-	{
-		for (const auto &State : m_mapStates)
-		{
-			if (State.second && State.first != &nVar)
-				return false;
-		}
-		return true;
-	}();
+	const bool bAcceptsInput = !m_mapStates.HasActive(&nVar);
 	if (!m_bClickConsumed && bAcceptsInput)
 	{
 		if (H::Input->IsPressed(VK_RBUTTON))
@@ -1804,7 +1915,7 @@ bool CMenu::SliderInt(const char *szLabel, int &nVar, int nMin, int nMax, int nS
 	// bind editing: Amalgam-style gray for widgets that are not in the bind yet
 	if (bBindCapture && !F::Binds->VarInBind(&nVar))
 	{
-		const int nValueW = TextWidth(Utils::ConvertUtf8ToWide(std::to_string(nVar)).c_str());
+		const int nValueW = TextWidthUtf8(std::to_string(nVar).c_str());
 		H::Draw->Rect(x - 1, y - 1, w + CFG::Menu_Spacing_X + nValueW + 2, nTextH + CFG::Menu_Spacing_Y + h + 2, { 0, 0, 0, 115 });
 	}
 	m_nCursorY += h + nTextH + CFG::Menu_Spacing_Y + CFG::Menu_Spacing_Y + 2;
@@ -1850,7 +1961,7 @@ bool CMenu::InputKey(const char *szLabel, int &nKeyOut)
 	int h = CFG::Menu_InputKey_Height;
 	int w_with_text = [&]() -> int {
 		int w_out = 0, h_out = 0;
-		I::MatSystemSurface->GetTextSize(H::Fonts->Get(EFonts::Menu).m_dwFont, Utils::ConvertUtf8ToWide(szLabel).c_str(), w_out, h_out);
+		MenuTextSize(szLabel, w_out, h_out);
 		return w + w_out + 1;
 	}();
 	bool bHovered = IsHovered(x, y, w_with_text, h, &nKeyOut);
@@ -1940,7 +2051,7 @@ bool CMenu::Button(const char *szLabel, bool bActive, int nCustomWidth)
 	int y = m_nCursorY;
 	int w = 0;
 	int h = 0;
-	I::MatSystemSurface->GetTextSize(H::Fonts->Get(EFonts::Menu).m_dwFont, Utils::ConvertUtf8ToWide(szLabel).c_str(), w, h);
+	MenuTextSize(szLabel, w, h);
 	if (!w || !h)
 		return false;
 	if (nCustomWidth > 0)
@@ -1949,17 +2060,13 @@ bool CMenu::Button(const char *szLabel, bool bActive, int nCustomWidth)
 	h += CFG::Menu_Spacing_Y - 1;
 	bool bHovered = IsHovered(x, y, w, h, nullptr);
 	TrackControl(szLabel, nullptr, 4, bHovered);
-	std::string buttonId = std::string("btn_") + szLabel + "_" + std::to_string(x) + "_" + std::to_string(y);
-	if (m_buttonHoverStates.find(buttonId) == m_buttonHoverStates.end())
-		m_buttonHoverStates[buttonId] = 0.0f;
+	const std::uint64_t nButtonKey = MenuWidgetKey("btn_", szLabel);
+	float& currentHover = m_buttonHoverStates.try_emplace(nButtonKey, 0.0f).first->second;
 	float targetHover = (bHovered || bActive) ? 1.0f : 0.0f;
-	float& currentHover = m_buttonHoverStates[buttonId];
 	float hoverSpeed = 8.0f;
 	currentHover += (targetHover - currentHover) * hoverSpeed * I::GlobalVars->frametime;
 	currentHover = std::max(0.0f, std::min(1.0f, currentHover));
-	if (m_buttonPressStates.find(buttonId) == m_buttonPressStates.end())
-		m_buttonPressStates[buttonId] = 0.0f;
-	float& pressState = m_buttonPressStates[buttonId];
+	float& pressState = m_buttonPressStates.try_emplace(nButtonKey, 0.0f).first->second;
 	if (bHovered && H::Input->IsPressed(VK_LBUTTON) && !m_bClickConsumed)
 	{
 		bCallback = m_bClickConsumed = true;
@@ -2099,6 +2206,15 @@ int CMenu::TextWidth(const wchar_t *wszText, EFonts eFont) const
 	return w;
 }
 
+int CMenu::TextWidthUtf8(const char *szText, EFonts eFont) const
+{
+	const auto &entry = GetMenuTextEntry(szText, eFont);
+	const CFont &font = H::Fonts->Get(eFont);
+	if (H::Draw->IsTransformed() && font.m_dwScaledFont && m_flLayoutScale > 0.0f)
+		return static_cast<int>(std::lround(entry.m_nScaledWidth / m_flLayoutScale));
+	return entry.m_nWidth;
+}
+
 bool CMenu::InputText(const char *szLabel, const char *szLabel2, std::string &strOutput, int nMaxLen)
 {
 	bool bCallback = false;
@@ -2106,7 +2222,7 @@ bool CMenu::InputText(const char *szLabel, const char *szLabel2, std::string &st
 	int y = m_nCursorY;
 	int w = 0;
 	int h = 0;
-	I::MatSystemSurface->GetTextSize(H::Fonts->Get(EFonts::Menu).m_dwFont, Utils::ConvertUtf8ToWide(szLabel).c_str(), w, h);
+	MenuTextSize(szLabel, w, h);
 	if (!w || !h)
 	{
 		// an empty label is legal - the bind name box shows its text as the
@@ -2143,10 +2259,10 @@ bool CMenu::InputText(const char *szLabel, const char *szLabel2, std::string &st
 	int &nAnchor = editState.m_nAnchor;
 
 	if (bHovered && H::Input->IsPressed(VK_LBUTTON) && !m_bClickConsumed) {
-		for (auto &pairOpen : m_mapStates)
+		for (const auto &pairOpen : m_mapStates)
 		{
-			if (pairOpen.first != &strOutput)
-				pairOpen.second = false;
+			if (pairOpen.first != &strOutput && pairOpen.second)
+				m_mapStates.Set(pairOpen.first, false);
 		}
 		m_bClickConsumed = m_mapStates[&strOutput] = true;
 		std::string strCleanOpen;
@@ -2184,7 +2300,7 @@ bool CMenu::InputText(const char *szLabel, const char *szLabel2, std::string &st
 		);
 
 		auto Measure = [&](const std::string &strLine) -> int {
-			return TextWidth(Utils::ConvertUtf8ToWide(strLine).c_str());
+			return TextWidthUtf8(strLine.c_str());
 		};
 
 		if (nCaret > static_cast<int>(strTemp.size()))
@@ -2467,7 +2583,7 @@ bool CMenu::SelectMulti(const char *szLabel, std::vector<std::pair<const char *,
 			H::LateRender->Rect(x, nSelectY, w, h, clr_dim);
 			static int nYesWidth = []() -> int {
 				int w = 0, h = 0;
-				I::MatSystemSurface->GetTextSize(H::Fonts->Get(EFonts::Menu).m_dwFont, Utils::ConvertUtf8ToWide("Yess").c_str(), w, h);
+				MenuTextSize("Yess", w, h);
 				return w;
 			}();
 			H::LateRender->String(
@@ -2563,7 +2679,7 @@ bool CMenu::ColorPicker(const char* szLabel, Color_t& colVar)
 	int h = CFG::Menu_ColorPicker_Preview_Height;
 	int w_with_text = [&]() -> int {
 		int w_out = 0, h_out = 0;
-		I::MatSystemSurface->GetTextSize(H::Fonts->Get(EFonts::Menu).m_dwFont, Utils::ConvertUtf8ToWide(szLabel).c_str(), w_out, h_out);
+		MenuTextSize(szLabel, w_out, h_out);
 		return w + w_out + 1;
 		}();
 	bool bHovered = IsHovered(x, y, w_with_text, h, &colVar);
@@ -2863,8 +2979,8 @@ bool CMenu::ColorPicker(const char* szLabel, Color_t& colVar)
 				const std::string strPrefix = std::string(aChannelNames[i]) + " ";
 				const std::string strBefore = strValue.substr(0, static_cast<size_t>((std::clamp)(state.m_nCaret, 0, static_cast<int>(strValue.size()))));
 				int nW1 = 0, nH1 = 0, nW2 = 0, nH2 = 0;
-				I::MatSystemSurface->GetTextSize(H::Fonts->Get(EFonts::Menu).m_dwFont, Utils::ConvertUtf8ToWide(strPrefix + strBefore).c_str(), nW1, nH1);
-				I::MatSystemSurface->GetTextSize(H::Fonts->Get(EFonts::Menu).m_dwFont, Utils::ConvertUtf8ToWide(strPrefix).c_str(), nW2, nH2);
+				MenuTextSize((strPrefix + strBefore).c_str(), nW1, nH1);
+				MenuTextSize(strPrefix.c_str(), nW2, nH2);
 				H::LateRender->Rect(nBoxX + 8 + nW1 - nW2, nInputRowY + 2, 1, inputRowHeight - 4, CFG::Menu_Text_Active);
 			}
 		}
@@ -2884,10 +3000,10 @@ bool CMenu::ColorPicker(const char* szLabel, Color_t& colVar)
 void CMenu::MainWindow()
 {
 	const char* currentMap = I::EngineClient->GetLevelName();
-	std::string currentMapStr = currentMap ? currentMap : "";
-	if (currentMapStr != MenuBackground::g_strLastMap)
+	const char* currentMapSafe = currentMap ? currentMap : "";
+	if (MenuBackground::g_strLastMap != currentMapSafe)
 	{
-		MenuBackground::g_strLastMap = currentMapStr;
+		MenuBackground::g_strLastMap = currentMapSafe;
 		MenuBackground::Invalidate();
 	}
 	if (CFG::Menu_Background_Image_Enabled && MenuBackground::g_bNeedRefresh && !MenuBackground::g_bImageLoaded)
@@ -3043,10 +3159,8 @@ void CMenu::MainWindow()
 		bool bCallback = false;
 		if (bHovered && H::Input->IsPressed(VK_LBUTTON) && !m_bClickConsumed)
 			bCallback = m_bClickConsumed = true;
-		std::string tabId = std::string("tab_") + label;
-		if (m_buttonHoverStates.find(tabId) == m_buttonHoverStates.end())
-			m_buttonHoverStates[tabId] = 0.0f;
-		float& hoverState = m_buttonHoverStates[tabId];
+		const std::uint64_t nTabKey = MenuWidgetKey("tab_", label);
+		float& hoverState = m_buttonHoverStates.try_emplace(nTabKey, 0.0f).first->second;
 		float targetHover = (bHovered || active) ? 1.0f : 0.0f;
 		hoverState += (targetHover - hoverState) * 8.0f * I::GlobalVars->frametime;
 		Color_t accentColor = CFG::Menu_Accent_Primary;
@@ -6263,7 +6377,7 @@ void CMenu::MainWindow()
 					while (true)
 					{
 						int w_out = 0, h_out = 0;
-						I::MatSystemSurface->GetTextSize(H::Fonts->Get(EFonts::Menu).m_dwFont, Utils::ConvertUtf8ToWide(strSearchFilter.substr(0, nPos)).c_str(), w_out, h_out);
+						MenuTextSize(strSearchFilter.substr(0, nPos).c_str(), w_out, h_out);
 						const int nDiff = nLocalX - w_out;
 						const int nDist = nDiff < 0 ? -nDiff : nDiff;
 						if (nDist < nBestDist)
@@ -6298,7 +6412,7 @@ void CMenu::MainWindow()
 					if (nSearchAnchor > static_cast<int>(strSearchFilter.size()))
 						nSearchAnchor = static_cast<int>(strSearchFilter.size());
 					TextInputEdit(strSearchFilter, nSearchCaret, nSearchAnchor, 64);
-					const int nTextWidth = TextWidth(Utils::ConvertUtf8ToWide(strSearchFilter.substr(0, static_cast<size_t>(nSearchCaret))).c_str());
+					const int nTextWidth = TextWidthUtf8(strSearchFilter.substr(0, static_cast<size_t>(nSearchCaret)).c_str());
 					int nCursorDrawX = m_nCursorX + 4 + nTextWidth;
 					if (nCursorDrawX > m_nCursorX + nInputWidth - 4)
 						nCursorDrawX = m_nCursorX + nInputWidth - 4;
@@ -6308,7 +6422,7 @@ void CMenu::MainWindow()
 					}
 					}
 					int nAutoTagTextW = 0, nAutoTagTextH = 0;
-					I::MatSystemSurface->GetTextSize(H::Fonts->Get(EFonts::Menu).m_dwFont, Utils::ConvertUtf8ToWide("Auto-tag votekickers").c_str(), nAutoTagTextW, nAutoTagTextH);
+					MenuTextSize("Auto-tag votekickers", nAutoTagTextW, nAutoTagTextH);
 					m_nCursorX = CFG::Menu_Pos_X + CFG::Menu_Width - nAutoTagTextW - CFG::Menu_CheckBox_Width - CFG::Menu_Spacing_X - 4;
 					m_nCursorY = by + 1;
 					const int nAutoTagX = m_nCursorX;
@@ -6723,7 +6837,7 @@ void CMenu::MainWindow()
 						MarkConfigChanged();
 					}
 					int nPrioTextW_out = 0, nPrioTextH = 0;
-					I::MatSystemSurface->GetTextSize(H::Fonts->Get(EFonts::Menu).m_dwFont, Utils::ConvertUtf8ToWide(sPrio).c_str(), nPrioTextW_out, nPrioTextH);
+					MenuTextSize(sPrio.c_str(), nPrioTextW_out, nPrioTextH);
 					H::Draw->String(H::Fonts->Get(EFonts::Menu), x + nStepW + nPrioTextW / 2, nRowY + nBtnH / 2 - 1, CFG::Menu_Text, POS_CENTERXY, sPrio.c_str());
 					if (TagButton(x + nStepW + nPrioTextW, nRowY, nStepW, nBtnH, L"+", CFG::Menu_Text_Active, "Raise priority. When a player has several tags the highest one colors their name."))
 					{
@@ -6942,7 +7056,7 @@ void CMenu::MainWindow()
 					{
 						// caret under the text typed so far (falls back to the box edge when off-screen)
 						const int nCaret = (std::clamp)(s_nTagNameCaret, 0, static_cast<int>(s_strTagName.size()));
-						const int nBeforeW = TextWidth(Utils::ConvertUtf8ToWide(s_strTagName.substr(0, static_cast<size_t>(nCaret))).c_str());
+						const int nBeforeW = TextWidthUtf8(s_strTagName.substr(0, static_cast<size_t>(nCaret)).c_str());
 						H::Draw->Line(nNameX + CFG::Menu_Spacing_X + nBeforeW, m_nCursorY + 2, nNameX + CFG::Menu_Spacing_X + nBeforeW, m_nCursorY + nBtnH - 2, CFG::Menu_Text_Active);
 					}
 					H::Draw->EndClipping();
@@ -6983,7 +7097,7 @@ void CMenu::MainWindow()
 					auto EffectCheck = [&](const char *szLabel, bool &bVar, const char *szBody)
 					{
 						m_nCursorX = nStartX + CFG::Menu_Spacing_X * 2;
-						const int nRowW = CFG::Menu_CheckBox_Width + TextWidth(Utils::ConvertUtf8ToWide(szLabel).c_str()) + 1;
+						const int nRowW = CFG::Menu_CheckBox_Width + TextWidthUtf8(szLabel) + 1;
 						TrackControl(szLabel, &bVar, 0, IsHovered(m_nCursorX, m_nCursorY, nRowW, CFG::Menu_CheckBox_Height, &bVar), szBody);
 						if (CheckBox(szLabel, bVar))
 							F::Players->RefreshAll();
@@ -7311,7 +7425,7 @@ void CMenu::MainWindow()
 		// the right, the same strip the configs page keeps its footer controls in,
 		// so it sits there no matter how much the page above it holds
 		int nLabelW = 0, nLabelH = 0;
-		I::MatSystemSurface->GetTextSize(H::Fonts->Get(EFonts::Menu).m_dwFont, Utils::ConvertUtf8ToWide("Binds Window").c_str(), nLabelW, nLabelH);
+		MenuTextSize("Binds Window", nLabelW, nLabelH);
 		const int nSavedX = m_nCursorX;
 		const int nSavedY = m_nCursorY;
 		// nudged off the corner: a little further in from the right edge and a
@@ -7322,18 +7436,52 @@ void CMenu::MainWindow()
 		m_nCursorX = nSavedX;
 		m_nCursorY = nSavedY;
 	}
+	static bool s_bConfigPageCacheDirty = true;
+	if (MainTab != EMainTabs::CONFIGS)
+		s_bConfigPageCacheDirty = true;
 	if (MainTab == EMainTabs::CONFIGS)
 	{
+		struct ConfigPageCache_t
+		{
+			float m_flLastRefresh = -1000.0f;
+			std::vector<std::string> m_vecConfigs;
+			std::vector<std::string> m_vecLegacyConfigs;
+			std::array<bool, 5> m_bAutosaveExists = {};
+		};
+		static ConfigPageCache_t s_ConfigCache;
 		static std::string strSelected = {};
 		const auto& configFolder = U::Storage->GetConfigFolder();
-		const int nConfigTabStartY = m_nCursorY;
-		int nCount = 0;
-		for (const auto &entry : std::filesystem::directory_iterator(configFolder))
+		const auto& legacyFolder = U::Storage->GetLegacyConfigFolder();
+		const auto& autosaveFolder = U::Storage->GetAutosaveFolder();
+		auto RefreshConfigCache = [&]()
 		{
-			if (std::string(std::filesystem::path(entry).filename().string()).find(".json") == std::string_view::npos)
-				continue;
-			nCount++;
-		}
+			auto ReadJsonFiles = [](const std::filesystem::path &folder, std::vector<std::string> &vecFiles)
+			{
+				vecFiles.clear();
+				if (!std::filesystem::exists(folder))
+					return;
+				for (const auto &entry : std::filesystem::directory_iterator(folder))
+				{
+					std::string strFile = entry.path().filename().string();
+					if (strFile.find(".json") != std::string_view::npos)
+						vecFiles.push_back(std::move(strFile));
+				}
+			};
+			ReadJsonFiles(configFolder, s_ConfigCache.m_vecConfigs);
+			ReadJsonFiles(legacyFolder, s_ConfigCache.m_vecLegacyConfigs);
+			for (int i = 1; i <= 5; i++)
+			{
+				const std::string strFile = "autosave_" + std::to_string(i) + ".json";
+				s_ConfigCache.m_bAutosaveExists[i - 1] = std::filesystem::exists(autosaveFolder / strFile);
+			}
+			s_ConfigCache.m_flLastRefresh = I::EngineClient->Time();
+			s_bConfigPageCacheDirty = false;
+		};
+		const float flConfigNow = I::EngineClient->Time();
+		if (s_bConfigPageCacheDirty || flConfigNow < s_ConfigCache.m_flLastRefresh || flConfigNow - s_ConfigCache.m_flLastRefresh >= 1.0f)
+			RefreshConfigCache();
+		const int nConfigTabStartY = m_nCursorY;
+		const int nCount = static_cast<int>(s_ConfigCache.m_vecConfigs.size());
 		if (nCount < 11)
 		{
 			static std::string strInput = {};
@@ -7341,21 +7489,12 @@ void CMenu::MainWindow()
 			auto anchor_y{ m_nCursorY };
 			if (InputText("Create New", "Enter a Name:", strInput))
 			{
-				bool bAlreadyExists = [&]() -> bool
-				{
-					for (const auto &entry : std::filesystem::directory_iterator(configFolder))
-					{
-						if (std::string(std::filesystem::path(entry).filename().string()).find(".json") == std::string_view::npos)
-							continue;
-						if (!std::string(std::filesystem::path(entry).filename().string()).compare(strInput))
-							return true;
-					}
-					return false;
-				}();
+				const bool bAlreadyExists = std::find(s_ConfigCache.m_vecConfigs.begin(), s_ConfigCache.m_vecConfigs.end(), strInput) != s_ConfigCache.m_vecConfigs.end();
 				if (!bAlreadyExists)
 				{
 					std::string newFile = strInput + ".json";
 					Config::Save(configFolder / newFile);
+					s_bConfigPageCacheDirty = true;
 					strInput = {};
 				}
 			}
@@ -7367,11 +7506,9 @@ void CMenu::MainWindow()
 				GroupBoxStart("Configs", 150);
 				{
 					m_nCursorY += CFG::Menu_Spacing_Y;
-					for (const auto &entry : std::filesystem::directory_iterator(configFolder))
+					for (const std::string &strFile : s_ConfigCache.m_vecConfigs)
 					{
-						if (std::string(std::filesystem::path(entry).filename().string()).find(".json") == std::string_view::npos)
-							continue;
-						std::string s = entry.path().filename().string();
+						std::string s = strFile;
 						s.erase(s.end() - 5, s.end());
 						if (Button(s.c_str(), false, ((m_nLastGroupBoxW + 1) - (CFG::Menu_Spacing_X * 6))))
 							strSelected = s;
@@ -7396,11 +7533,13 @@ void CMenu::MainWindow()
 				if (Button("Update")) {
 					std::string fileName = strSelected + ".json";
 					Config::Save(configFolder / fileName);
+					s_bConfigPageCacheDirty = true;
 					strSelected = {};
 				}
 				if (Button("Delete")) {
 					std::string fileName = strSelected + ".json";
 					std::filesystem::remove(configFolder / fileName);
+					s_bConfigPageCacheDirty = true;
 					strSelected = {};
 				}
 				if (Button("Cancel"))
@@ -7410,24 +7549,21 @@ void CMenu::MainWindow()
 			GroupBoxEnd();
 		}
 		static std::string strLegacySelected = {};
-		const auto& legacyFolder = U::Storage->GetLegacyConfigFolder();
 		{
 			int leftColumnX = m_nCursorX;
 			int leftColumnY = m_nCursorY;
 			m_nCursorX += 330;
 			m_nCursorY = nConfigTabStartY;
-			if (U::Storage->HasLegacyConfigs())
+			if (!s_ConfigCache.m_vecLegacyConfigs.empty())
 			{
 				if (strLegacySelected.empty())
 				{
 					GroupBoxStart("SEOwnedDE (Migrate)", 150);
 					{
 						m_nCursorY += CFG::Menu_Spacing_Y;
-						for (const auto& entry : std::filesystem::directory_iterator(legacyFolder))
+						for (const std::string &strFile : s_ConfigCache.m_vecLegacyConfigs)
 						{
-							if (std::string(std::filesystem::path(entry).filename().string()).find(".json") == std::string_view::npos)
-								continue;
-							std::string s = entry.path().filename().string();
+							std::string s = strFile;
 							s.erase(s.end() - 5, s.end());
 							if (Button(s.c_str(), false, ((m_nLastGroupBoxW + 1) - (CFG::Menu_Spacing_X * 6))))
 								strLegacySelected = s;
@@ -7440,11 +7576,12 @@ void CMenu::MainWindow()
 					GroupBoxStart(strLegacySelected.c_str(), 150);
 					{
 						m_nCursorY += CFG::Menu_Spacing_Y;
-						if (Button("Migrate")) {
-							std::string fileName = strLegacySelected + ".json";
-							std::filesystem::copy_file(legacyFolder / fileName, configFolder / fileName, std::filesystem::copy_options::skip_existing);
-							strLegacySelected = {};
-						}
+							if (Button("Migrate")) {
+								std::string fileName = strLegacySelected + ".json";
+								std::filesystem::copy_file(legacyFolder / fileName, configFolder / fileName, std::filesystem::copy_options::skip_existing);
+								s_bConfigPageCacheDirty = true;
+								strLegacySelected = {};
+							}
 						if (Button("Cancel"))
 							strLegacySelected = {};
 					}
@@ -7480,18 +7617,15 @@ void CMenu::MainWindow()
 			{
 				U::Storage->SetLoadAutosaveOnInject(bLoadOnInject);
 			}
-			m_nCursorY += CFG::Menu_Spacing_Y;
-			const auto& autosaveFolder = U::Storage->GetAutosaveFolder();
-			for (int i = 1; i <= 5; i++)
-			{
-				std::string fileName = "autosave_" + std::to_string(i) + ".json";
-				auto path = autosaveFolder / fileName;
+				m_nCursorY += CFG::Menu_Spacing_Y;
+				for (int i = 1; i <= 5; i++)
+				{
 				std::string label;
 				if (i == 1)
 					label = "AUTOSAVE LATEST";
 				else
 					label = "AUTOSAVE " + std::to_string(i);
-				bool bExists = std::filesystem::exists(path);
+				const bool bExists = s_ConfigCache.m_bAutosaveExists[i - 1];
 				if (bExists)
 				{
 					if (Button(label.c_str(), false, ((m_nLastGroupBoxW + 1) - (CFG::Menu_Spacing_X * 6))))
@@ -7738,13 +7872,13 @@ void CMenu::MainWindow()
 		const int nRowLimit = CFG::Menu_Pos_Y + CFG::Menu_Height - 30;
 		auto MeasureTextW = [&](const std::string &strText) -> int {
 			int w_out = 0, h_out = 0;
-			I::MatSystemSurface->GetTextSize(fontMenu.m_dwFont, Utils::ConvertUtf8ToWide(strText).c_str(), w_out, h_out);
+			MenuTextSize(strText.c_str(), w_out, h_out);
 			return w_out;
 		};
 		const auto &fontChat = H::Fonts->Get(EFonts::NecroNet);
 		const int nChatLineH = fontChat.m_nTall + 4;
 		auto MeasureChatW = [&](const std::string &strText) -> int {
-			return TextWidth(Utils::ConvertUtf8ToWide(strText).c_str(), EFonts::NecroNet);
+			return TextWidthUtf8(strText.c_str(), EFonts::NecroNet);
 		};
 		int anchor_x = m_nCursorX;
 		int anchor_y = m_nCursorY;
@@ -8136,20 +8270,30 @@ void CMenu::MainWindow()
 				static std::vector<ChatLine_t> vecWrapped = {};
 				static std::vector<std::string> vecWrappedMsgs = {};
 				static size_t nWrapFirst = 0;
-				static std::string strWrappedTarget = {};
-				static size_t nWrappedCount = 0;
-				const int nChatX = m_nCursorX;
+					static std::string strWrappedTarget = {};
+					static size_t nWrappedCount = 0;
+					static int nWrappedTextW = -1;
+					static std::uint64_t nWrappedFontRevision = 0;
+					static float flWrappedLayoutScale = 1.0f;
+					static bool bWrappedScaledFont = false;
+					const int nChatX = m_nCursorX;
 				const int nChatY = m_nCursorY;
 				const int nChatW = (CFG::Menu_Pos_X + CFG::Menu_Width - 1) - nChatX - CFG::Menu_Spacing_X;
 				const int nInputW = nChatW - 70 - CFG::Menu_Spacing_X;
 				const int nInputLineH = fontChat.m_nTall + 3;
-				static std::string strInputWrapCache;
-				static int nInputWrapW = 0;
-				static std::vector<std::string> vecInputLines;
+					static std::string strInputWrapCache;
+					static int nInputWrapW = 0;
+					static std::uint64_t nInputWrapFontRevision = 0;
+					static float flInputWrapLayoutScale = 1.0f;
+					static bool bInputWrapScaledFont = false;
+					static std::vector<std::string> vecInputLines;
 				static std::vector<int> vecInputGlyphStarts;
 				static std::vector<size_t> vecInputLineByteStarts;
-				if (strInputWrapCache != strNetChatInput || nInputWrapW != nInputW)
-				{
+					const bool bChatScaledFont = H::Draw->IsTransformed() && fontChat.m_dwScaledFont;
+					const float flChatLayoutScale = bChatScaledFont ? m_flLayoutScale : 1.0f;
+					if (strInputWrapCache != strNetChatInput || nInputWrapW != nInputW || nInputWrapFontRevision != H::Fonts->GetRevision()
+						|| flInputWrapLayoutScale != flChatLayoutScale || bInputWrapScaledFont != bChatScaledFont)
+					{
 					vecInputLines.clear();
 					vecInputGlyphStarts.clear();
 					vecInputLineByteStarts.clear();
@@ -8205,9 +8349,12 @@ void CMenu::MainWindow()
 							nPos += nFit;
 						}
 					}
-					strInputWrapCache = strNetChatInput;
-					nInputWrapW = nInputW;
-				}
+						strInputWrapCache = strNetChatInput;
+						nInputWrapW = nInputW;
+						nInputWrapFontRevision = H::Fonts->GetRevision();
+						flInputWrapLayoutScale = flChatLayoutScale;
+						bInputWrapScaledFont = bChatScaledFont;
+					}
 				const int nInputVisibleLines = (std::min)(static_cast<int>(vecInputLines.size()), 6);
 				const int nInputH = (std::max)(fontMenu.m_nTall + 6, nInputVisibleLines * nInputLineH + 8);
 				const int nViewY = nChatY + (nLineH * 2);
@@ -8234,7 +8381,7 @@ void CMenu::MainWindow()
 					const int nDots = static_cast<int>(fmod(I::GlobalVars->realtime * 2.0f, 4.0f));
 					const std::string strTyping = strDisplayName + " is typing" + std::string(nDots, '.');
 					int nTypingW = 0, nTypingH = 0;
-					I::MatSystemSurface->GetTextSize(fontMenu.m_dwFont, Utils::ConvertUtf8ToWide(strTyping).c_str(), nTypingW, nTypingH);
+					MenuTextSize(strTyping.c_str(), nTypingW, nTypingH);
 					int nTypingX = (nChatX + nChatW - 74) - nTypingW;
 					int nTypingY = nChatY + nLineH;
 
@@ -8245,14 +8392,19 @@ void CMenu::MainWindow()
 					H::Draw->String(H::Fonts->Get(EFonts::Menu), nTypingX, nTypingY, CFG::Menu_Accent_Primary, POS_DEFAULT, "%s", strTyping.c_str());
 					H::Draw->EndClipping();
 				}
-				const std::vector<NetHistoryLine> &vecHistory = F::NecroNet->CopyHistory(strTarget);
-				if (strWrappedTarget != strTarget || nWrappedCount != vecHistory.size())
-				{
-					strWrappedTarget = strTarget;
-					nWrappedCount = vecHistory.size();
-					vecWrapped.clear();
-					vecWrappedMsgs.clear();
+					const std::vector<NetHistoryLine> &vecHistory = F::NecroNet->CopyHistory(strTarget);
 					const int nMaxTextW = nChatW - 24;
+					if (strWrappedTarget != strTarget || nWrappedCount != vecHistory.size() || nWrappedTextW != nMaxTextW
+						|| nWrappedFontRevision != H::Fonts->GetRevision() || flWrappedLayoutScale != flChatLayoutScale || bWrappedScaledFont != bChatScaledFont)
+					{
+						strWrappedTarget = strTarget;
+						nWrappedCount = vecHistory.size();
+						nWrappedTextW = nMaxTextW;
+						nWrappedFontRevision = H::Fonts->GetRevision();
+						flWrappedLayoutScale = flChatLayoutScale;
+						bWrappedScaledFont = bChatScaledFont;
+						vecWrapped.clear();
+						vecWrappedMsgs.clear();
 					const size_t nFirst = vecHistory.size() > 300 ? vecHistory.size() - 300 : 0;
 					nWrapFirst = nFirst;
 					for (size_t i = nFirst; i < vecHistory.size() && vecWrapped.size() < 800; i++)
@@ -8261,60 +8413,29 @@ void CMenu::MainWindow()
 						std::string strMsg = NetSanitize(line.m_strText);
 						if (strMsg.empty())
 							strMsg = " ";
-						vecWrappedMsgs.push_back(strMsg);
-						size_t nPos = 0;
-						while (nPos < strMsg.size() && vecWrapped.size() < 800)
-						{
-							const size_t nRemaining = strMsg.size() - nPos;
-							size_t nLo = 1, nHi = nRemaining, nFit = 1;
-							while (nLo <= nHi)
+							vecWrappedMsgs.push_back(strMsg);
+							const auto pWrappedMsg = GetWrappedMenuText(strMsg, nMaxTextW, 800, EFonts::NecroNet, true);
+							for (size_t nLine = 0; nLine < pWrappedMsg->m_vecLines.size() && vecWrapped.size() < 800; nLine++)
 							{
-								const size_t nMid = (nLo + nHi) / 2;
-								if (MeasureChatW(strMsg.substr(nPos, nMid)) <= nMaxTextW)
+								ChatLine_t wrapped;
+								wrapped.bOut = line.m_bOut;
+								wrapped.strText = pWrappedMsg->m_vecLines[nLine];
+								wrapped.nMsg = static_cast<int>(i);
+								wrapped.nByte = pWrappedMsg->m_vecByteStarts[nLine];
+								wrapped.nTextW = MeasureChatW(wrapped.strText);
+								std::vector<std::pair<size_t, size_t>> vecSpans;
+								ScanLinks(wrapped.strText, vecSpans);
+								for (const auto &span : vecSpans)
 								{
-									nFit = nMid;
-									nLo = nMid + 1;
+									ChatLink_t link;
+									link.nStart = span.first;
+									link.nLen = span.second;
+									link.nX = MeasureChatW(wrapped.strText.substr(0, span.first));
+									link.nW = MeasureChatW(wrapped.strText.substr(span.first, span.second));
+									wrapped.vecLinks.push_back(link);
 								}
-								else
-								{
-									if (nMid == 0)
-										break;
-									nHi = nMid - 1;
-								}
+								vecWrapped.push_back(std::move(wrapped));
 							}
-							size_t nTake = nFit;
-							if (nPos + nFit < strMsg.size())
-							{
-								const size_t nSpace = strMsg.find_last_of(' ', (nPos + nFit) - 1);
-								if (nSpace != std::string::npos && nSpace > nPos)
-									nTake = (nSpace - nPos) + 1;
-							}
-							while (nTake > 0 && nPos + nTake < strMsg.size() && (static_cast<unsigned char>(strMsg[nPos + nTake]) & 0xC0) == 0x80)
-								nTake--;
-							if (nTake == 0)
-								nTake = 1;
-							ChatLine_t wrapped;
-							wrapped.bOut = line.m_bOut;
-							wrapped.strText = strMsg.substr(nPos, nTake);
-							wrapped.nMsg = static_cast<int>(i);
-							wrapped.nByte = nPos;
-							wrapped.nTextW = MeasureChatW(wrapped.strText);
-							std::vector<std::pair<size_t, size_t>> vecSpans;
-							ScanLinks(wrapped.strText, vecSpans);
-							for (const auto &span : vecSpans)
-							{
-								ChatLink_t link;
-								link.nStart = span.first;
-								link.nLen = span.second;
-								link.nX = MeasureChatW(wrapped.strText.substr(0, span.first));
-								link.nW = MeasureChatW(wrapped.strText.substr(span.first, span.second));
-								wrapped.vecLinks.push_back(link);
-							}
-							vecWrapped.push_back(std::move(wrapped));
-							nPos += nTake;
-							while (nPos < strMsg.size() && strMsg[nPos] == ' ')
-								nPos++;
-						}
 					}
 				}
 				if (strChatScrollTarget != strTarget)
@@ -8365,14 +8486,7 @@ void CMenu::MainWindow()
 					H::Draw->Rect(nTrackX, nThumbY, 4, nThumbH, bChatThumbDrag ? CFG::Menu_Accent_Primary : Color_t{ CFG::Menu_Accent_Primary.r, CFG::Menu_Accent_Primary.g, CFG::Menu_Accent_Primary.b, 120 });
 				}
 				else bChatThumbDrag = false;
-				const bool bAnyPopupActive = [&]() -> bool {
-					for (const auto &State : m_mapStates)
-					{
-						if (State.second)
-							return true;
-					}
-					return false;
-				}();
+				const bool bAnyPopupActive = m_mapStates.HasActive();
 				auto HitTestChat = [&](int nMx, int nMy, int &nLineOut, size_t &nByteOut) -> bool
 				{
 					if (vecWrapped.empty())
@@ -9140,9 +9254,9 @@ void CMenu::DrawBindsWindow()
 		tRow.m_sKey = VK2STR(tBind.m_iKey);
 		tRow.m_bActive = tBind.m_bActive;
 
-		nWName = std::max(nWName, TextWidth(Utils::ConvertUtf8ToWide(tRow.m_sName).c_str()));
-		nWMode = std::max(nWMode, TextWidth(Utils::ConvertUtf8ToWide(tRow.m_sMode).c_str()));
-		nWKey = std::max(nWKey, TextWidth(Utils::ConvertUtf8ToWide(tRow.m_sKey).c_str()));
+		nWName = std::max(nWName, TextWidthUtf8(tRow.m_sName.c_str()));
+		nWMode = std::max(nWMode, TextWidthUtf8(tRow.m_sMode.c_str()));
+		nWKey = std::max(nWKey, TextWidthUtf8(tRow.m_sKey.c_str()));
 	}
 
 	if (vecRows.empty())
@@ -9565,6 +9679,10 @@ void CMenu::Run()
 	}
 CMenu::CMenu()
 {
+	// Stable keys keep these bounded; reserve once so opening/dragging the menu
+	// never pays for a mid-frame bucket rebuild.
+	m_buttonHoverStates.reserve(1024);
+	m_buttonPressStates.reserve(1024);
 }
 void CMenu::MarkConfigChanged()
 {
@@ -10072,10 +10190,9 @@ void CMenu::RenderDraggableGroupBoxes(const std::string& szTab, int nContentX, i
 	std::vector<DraggableGroupBox_t*> tabBoxes;
 	for (auto& pair : m_mapGroupBoxes)
 	{
-		if (pair.second.m_szId.find(szTab + "_") == 0)
-		{
+		const std::string& strId = pair.second.m_szId;
+		if (strId.starts_with(szTab) && strId.size() > szTab.size() && strId[szTab.size()] == '_')
 			tabBoxes.push_back(&pair.second);
-		}
 	}
 	std::sort(tabBoxes.begin(), tabBoxes.end(), [](DraggableGroupBox_t* a, DraggableGroupBox_t* b) {
 		if (a->m_nColumn != b->m_nColumn)

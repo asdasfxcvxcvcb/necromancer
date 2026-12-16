@@ -8,6 +8,7 @@
 #include "../../../App/Features/CFG.h"
 #include <algorithm>
 #include <set>
+#include <unordered_set>
 #include <vector>
 
 C_TFPlayer* CEntityHelper::GetLocal()
@@ -519,24 +520,22 @@ void CEntityHelper::ValidateGroups()
 	// through it (e.g. InCond checking m_nPlayerCondEx2) faults. Prune every
 	// group against the pointers the entity list currently returns. Call this
 	// once per CreateMove before any feature consumes a group.
-	static std::vector<const void*> vLive;
-	vLive.clear();
+	static std::unordered_set<const void*> setLive;
+	setLive.clear();
 
 	const int nHighestIndex = I::ClientEntityList->GetHighestEntityIndex();
-	vLive.reserve(static_cast<size_t>(nHighestIndex) + 1);
+	setLive.reserve(static_cast<size_t>(std::max(0, nHighestIndex)) + 1);
 	for (int n = 0; n <= nHighestIndex; n++)
 	{
 		if (const auto pEntity = I::ClientEntityList->GetClientEntity(n))
-			vLive.push_back(pEntity);
+			setLive.insert(pEntity);
 	}
 
-	if (vLive.empty())
+	if (setLive.empty())
 	{
 		ClearCache();
 		return;
 	}
-
-	std::sort(vLive.begin(), vLive.end());
 
 	for (int i = 0; i < static_cast<int>(EEntGroup::COUNT); i++)
 	{
@@ -547,7 +546,7 @@ void CEntityHelper::ValidateGroups()
 		vGroup.erase(std::remove_if(vGroup.begin(), vGroup.end(),
 			[](C_BaseEntity* pEntity)
 			{
-				return !std::binary_search(vLive.begin(), vLive.end(), pEntity);
+				return setLive.find(pEntity) == setLive.end();
 			}), vGroup.end());
 	}
 }
