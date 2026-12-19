@@ -61,6 +61,9 @@ public:
 	bool ScreenPosition(const Vec3 &vPoint, Vec3 &vScreen);
 	void String(const CFont &font, int x, int y, Color_t clr, short pos, const char *str, ...);
 	void String(const CFont &font, int x, int y, Color_t clr, short pos, const wchar_t *str, ...);
+	// Pre-formatted wide text: drawn exactly as given, no printf formatting is
+	// applied. nLength must not exceed the text length (-1 = measure).
+	void StringW(const CFont &font, int x, int y, Color_t clr, short pos, const wchar_t *wszText, int nLength = -1);
 	void Line(int x, int y, int x1, int y1, Color_t clr);
 	void Rect(int x, int y, int w, int h, Color_t clr);
 	void OutlinedRect(int x, int y, int w, int h, Color_t clr);

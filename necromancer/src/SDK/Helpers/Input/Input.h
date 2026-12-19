@@ -1,6 +1,7 @@
 #pragma once
 
 #include <chrono>
+#include <cstdint>
 #include <string>
 
 #include "../../TF2/IMatSystemSurface.h"
@@ -9,16 +10,27 @@ class CInput
 {
 private:
 	enum EKeyState { NONE, PRESSED, HELD };
-	EKeyState m_Keys[256] = {};
+	// Keys are polled on the first query of each frame instead of scanning all
+	// 256 every frame; nFrame says which frame the cached state belongs to.
+	struct KeyState_t
+	{
+		EKeyState eState = NONE;
+		bool bDown = false;
+		std::uint32_t nFrame = 0;
+	};
+	KeyState_t m_Keys[256] = {};
+	std::uint32_t m_nFrame = 0;
 	int m_nMouseX = 0, m_nMouseY = 0;
 	bool m_bGameFocused = false;
 	std::wstring m_wsPendingChars;
 	std::chrono::steady_clock::time_point m_tpLastChar = std::chrono::steady_clock::now();
 
+	EKeyState PollKey(short key);
+
 public:
-	inline bool IsPressed(short key) { return m_Keys[key] == PRESSED; }
-	inline bool IsHeld(short key) { return m_Keys[key] == HELD; }
-	inline bool IsDown(short key) { return IsPressed(key) || IsHeld(key); }
+	inline bool IsPressed(short key) { return PollKey(key) == PRESSED; }
+	inline bool IsHeld(short key) { return PollKey(key) == HELD; }
+	inline bool IsDown(short key) { return PollKey(key) != NONE; }
 	int GetMouseX();
 	int GetMouseY();
 	inline bool IsGameFocused() { return m_bGameFocused; }

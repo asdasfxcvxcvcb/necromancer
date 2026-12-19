@@ -27,12 +27,33 @@ namespace
 		int m_nWeaponDefinition = -1;
 		int m_nWeaponID = -1;
 		bool m_bWeaponInitialized = false;
+		bool m_bHasName = false;
+		int m_nHealthKey = -1;
+		std::wstring m_wsHealth;
+		int m_nUberKey = -1;
+		std::wstring m_wsUber;
+		int m_nPartyKey = -1;
+		std::wstring m_wsParty;
+	};
+
+	struct ESPBuildingTextCache_t
+	{
+		int m_nHealthKey = -1;
+		std::wstring m_wsHealth;
+		int m_nLevelKey = -1;
+		std::wstring m_wsLevel;
 	};
 
 	ESPPlayerTextCache_t &GetESPPlayerTextCache(int nPlayerIndex)
 	{
 		static std::unordered_map<int, ESPPlayerTextCache_t> s_PlayerText;
 		return s_PlayerText.try_emplace(nPlayerIndex).first->second;
+	}
+
+	ESPBuildingTextCache_t &GetESPBuildingTextCache(int nEntityIndex)
+	{
+		static std::unordered_map<int, ESPBuildingTextCache_t> s_BuildingText;
+		return s_BuildingText.try_emplace(nEntityIndex).first->second;
 	}
 
 	const wchar_t *UpdateESPWideText(ESPWideText_t &cache, const char *szText)
@@ -44,6 +65,29 @@ namespace
 			cache.m_strWide = Utils::ConvertUtf8ToWide(szSafeText);
 		}
 		return cache.m_strWide.c_str();
+	}
+
+	// Widens a string literal that a name switch returns. Keys are the literal
+	// pointers themselves (static storage), so lookups are pointer-identity
+	// checks and the conversion happens once per distinct name.
+	const wchar_t *GetESPLiteralWide(const char *szLiteral)
+	{
+		static std::unordered_map<const char *, std::wstring> s_LiteralWide;
+		const auto it = s_LiteralWide.find(szLiteral);
+		if (it != s_LiteralWide.end())
+			return it->second.c_str();
+		return s_LiteralWide.emplace(szLiteral, Utils::ConvertUtf8ToWide(szLiteral)).first->second.c_str();
+	}
+
+	// Widens a tag display name. Tags can be renamed or removed, so this is
+	// keyed by content, not by TagDef pointer.
+	const wchar_t *GetESTagWide(const std::string &strName)
+	{
+		static std::unordered_map<std::string, std::wstring> s_TagWide;
+		const auto it = s_TagWide.find(strName);
+		if (it != s_TagWide.end())
+			return it->second.c_str();
+		return s_TagWide.emplace(strName, Utils::ConvertUtf8ToWide(strName)).first->second.c_str();
 	}
 
 	const wchar_t *GetESPWeaponText(C_TFPlayer *pPlayer, ESPPlayerTextCache_t &cache)
@@ -62,6 +106,30 @@ namespace
 			UpdateESPWideText(cache.m_Weapon, pPlayer->GetWeaponName());
 		}
 		return cache.m_Weapon.m_strWide.c_str();
+	}
+}
+
+void CESP::Store()
+{
+	// Runs once per tick from FrameStageNotify. Player names come from the
+	// engine's player info, which is only worth querying at tick rate; the
+	// paint pass below just draws whatever is cached here.
+	if (G::bLevelTransition || !CFG::ESP_Active || !CFG::ESP_Players_Active || !CFG::ESP_Players_Name)
+		return;
+	if (!I::EngineClient->IsInGame())
+		return;
+
+	const int nMaxClients = I::EngineClient->GetMaxClients();
+	if (nMaxClients <= 0)
+		return;
+
+	for (int n = 1; n <= nMaxClients; n++)
+	{
+		auto &cache = GetESPPlayerTextCache(n);
+		player_info_t PlayerInfo = {};
+		cache.m_bHasName = I::EngineClient->GetPlayerInfo(n, &PlayerInfo);
+		if (cache.m_bHasName)
+			UpdateESPWideText(cache.m_Name, PlayerInfo.name);
 	}
 }
 
@@ -503,7 +571,7 @@ void CESP::Run()
 			if (CFG::ESP_Players_Weapon_Name)
 			{
 				// Use cached font and nameColor
-				H::Draw->String(
+				H::Draw->StringW(
 					fontConds,
 					xCenter,
 					y + h + nFontCondsTall,
@@ -515,18 +583,17 @@ void CESP::Run()
 
 			if (CFG::ESP_Players_Name)
 			{
-				player_info_t PlayerInfo = {};
-
-				if (I::EngineClient->GetPlayerInfo(nPlayerIndex, &PlayerInfo))
+				// Names refresh once per tick in Store(); draw the cached text
+				auto &nameCache = GetESPPlayerTextCache(nPlayerIndex);
+				if (nameCache.m_bHasName)
 				{
-					// Use cached font and nameColor
-					H::Draw->String(
+					H::Draw->StringW(
 						fontSmall,
 						xCenter,
 						(y - (nFontSmallTall - 1)) - SPACING_Y,
 						nameColor,
 						POS_CENTERX,
-						UpdateESPWideText(GetESPPlayerTextCache(nPlayerIndex).m_Name, PlayerInfo.name)
+						nameCache.m_Name.m_strWide.c_str()
 					);
 				}
 			}
@@ -542,13 +609,13 @@ void CESP::Run()
 				// Use cached bIsFriend instead of calling IsPlayerOnSteamFriendsList again
 				if (bIsFriend)
 				{
-					H::Draw->String(
+					H::Draw->StringW(
 						fontSmall,
 						xCenter,
 						baseY - tagOffset,
 						CFG::Color_Friend,
 						POS_CENTERX,
-						"Friend"
+						L"Friend"
 					);
 					tagOffset += nFontSmallTall + SPACING_Y;
 				}
@@ -558,13 +625,13 @@ void CESP::Run()
 				{
 					F::Players->ForEachTag(*pPlayerTags, [&](const TagDef &tag)
 					{
-						H::Draw->String(
+						H::Draw->StringW(
 							fontSmall,
 							xCenter,
 							baseY - tagOffset,
 							tag.Color,
 							POS_CENTERX,
-							Utils::ConvertUtf8ToWide(tag.Name).c_str()
+							GetESTagWide(tag.Name)
 						);
 						tagOffset += nFontSmallTall + SPACING_Y;
 					});
@@ -573,14 +640,13 @@ void CESP::Run()
 
 			if (CFG::ESP_Players_Class)
 			{
-				H::Draw->String(
+				H::Draw->StringW(
 					fontSmall,
 					x + w + SPACING_X,
 					y + (nFontSmallTall * nTextOffsetY++),
 					textColor,
 					POS_DEFAULT,
-					"%hs",
-					GetPlayerClassName(pPlayer)
+					GetESPLiteralWide(GetPlayerClassName(pPlayer))
 				);
 			}
 
@@ -611,14 +677,20 @@ void CESP::Run()
 
 				if (bDrawHealthText)
 				{
-					H::Draw->String(
+					// Format only when the value actually changed
+					auto &healthCache = GetESPPlayerTextCache(nPlayerIndex);
+					if (healthCache.m_nHealthKey != nHealth)
+					{
+						healthCache.m_nHealthKey = nHealth;
+						healthCache.m_wsHealth = std::to_wstring(nHealth);
+					}
+					H::Draw->StringW(
 						fontSmall,
 						x + w + SPACING_X,
 						y + (nFontSmallTall * nTextOffsetY++),
 						healthColor,
 						POS_DEFAULT,
-						"%d",
-						nHealth
+						healthCache.m_wsHealth.c_str()
 					);
 				}
 
@@ -653,13 +725,22 @@ void CESP::Run()
 
 					if (CFG::ESP_Players_Uber)
 					{
-						H::Draw->String(
+						// Format only when the whole percent changed
+						const int nUberPercent = static_cast<int>(flCharge * 100.0f);
+						auto &uberCache = GetESPPlayerTextCache(nPlayerIndex);
+						if (uberCache.m_nUberKey != nUberPercent)
+						{
+							uberCache.m_nUberKey = nUberPercent;
+							uberCache.m_wsUber = std::to_wstring(nUberPercent);
+							uberCache.m_wsUber += L'%';
+						}
+						H::Draw->StringW(
 							fontSmall,
 							x + w + SPACING_X,
 							y + (nFontSmallTall * nTextOffsetY++),
 							CFG::Color_Uber,
 							POS_DEFAULT,
-							"%d%%", static_cast<int>(flCharge * 100.0f)
+							uberCache.m_wsUber.c_str()
 						);
 					}
 
@@ -700,75 +781,75 @@ void CESP::Run()
 				Color_t color = CFG::Color_Conds;
 
 				if (pPlayer->IsZoomed())
-					H::Draw->String(fontConds, drawX, y + (nFontCondsTall * nTextOffsetY++), color, POS_DEFAULT, "ZOOM");
+					H::Draw->StringW(fontConds, drawX, y + (nFontCondsTall * nTextOffsetY++), color, POS_DEFAULT, L"ZOOM");
 
 				if (pPlayer->IsInvisible())
-					H::Draw->String(fontConds, drawX, y + (nFontCondsTall * nTextOffsetY++), color, POS_DEFAULT, "INVIS");
+					H::Draw->StringW(fontConds, drawX, y + (nFontCondsTall * nTextOffsetY++), color, POS_DEFAULT, L"INVIS");
 
 				if (pPlayer->m_bFeignDeathReady())
-					H::Draw->String(fontConds, drawX, y + (nFontCondsTall * nTextOffsetY++), color, POS_DEFAULT, "DEADRINGER");
+					H::Draw->StringW(fontConds, drawX, y + (nFontCondsTall * nTextOffsetY++), color, POS_DEFAULT, L"DEADRINGER");
 
 				if (pPlayer->IsInvulnerable())
-					H::Draw->String(fontConds, drawX, y + (nFontCondsTall * nTextOffsetY++), color, POS_DEFAULT, "INVULN");
+					H::Draw->StringW(fontConds, drawX, y + (nFontCondsTall * nTextOffsetY++), color, POS_DEFAULT, L"INVULN");
 
 				if (pPlayer->IsCritBoosted())
-					H::Draw->String(fontConds, drawX, y + (nFontCondsTall * nTextOffsetY++), color, POS_DEFAULT, "CRIT");
+					H::Draw->StringW(fontConds, drawX, y + (nFontCondsTall * nTextOffsetY++), color, POS_DEFAULT, L"CRIT");
 
 				if (pPlayer->IsMiniCritBoosted())
-					H::Draw->String(fontConds, drawX, y + (nFontCondsTall * nTextOffsetY++), color, POS_DEFAULT, "MINICRIT");
+					H::Draw->StringW(fontConds, drawX, y + (nFontCondsTall * nTextOffsetY++), color, POS_DEFAULT, L"MINICRIT");
 
 				if (pPlayer->IsMarked())
-					H::Draw->String(fontConds, drawX, y + (nFontCondsTall * nTextOffsetY++), color, POS_DEFAULT, "MARKED");
+					H::Draw->StringW(fontConds, drawX, y + (nFontCondsTall * nTextOffsetY++), color, POS_DEFAULT, L"MARKED");
 
 				if (pPlayer->InCond(TF_COND_MAD_MILK))
-					H::Draw->String(fontConds, drawX, y + (nFontCondsTall * nTextOffsetY++), color, POS_DEFAULT, "MILK");
+					H::Draw->StringW(fontConds, drawX, y + (nFontCondsTall * nTextOffsetY++), color, POS_DEFAULT, L"MILK");
 
 				if (pPlayer->InCond(TF_COND_TAUNTING) || (pPlayer == pLocal && G::bStartedFakeTaunt))
-					H::Draw->String(fontConds, drawX, y + (nFontCondsTall * nTextOffsetY++), color, POS_DEFAULT, "TAUNT");
+					H::Draw->StringW(fontConds, drawX, y + (nFontCondsTall * nTextOffsetY++), color, POS_DEFAULT, L"TAUNT");
 
 				if (pPlayer->InCond(TF_COND_DISGUISED))
-					H::Draw->String(fontConds, drawX, y + (nFontCondsTall * nTextOffsetY++), color, POS_DEFAULT, "DISGUISE");
+					H::Draw->StringW(fontConds, drawX, y + (nFontCondsTall * nTextOffsetY++), color, POS_DEFAULT, L"DISGUISE");
 
 				if (pPlayer->InCond(TF_COND_BURNING) || pPlayer->InCond(TF_COND_BURNING_PYRO))
-					H::Draw->String(fontConds, drawX, y + (nFontCondsTall * nTextOffsetY++), color, POS_DEFAULT, "BURNING");
+					H::Draw->StringW(fontConds, drawX, y + (nFontCondsTall * nTextOffsetY++), color, POS_DEFAULT, L"BURNING");
 
 				if (pPlayer->InCond(TF_COND_OFFENSEBUFF))
-					H::Draw->String(fontConds, drawX, y + (nFontCondsTall * nTextOffsetY++), color, POS_DEFAULT, "BANNER");
+					H::Draw->StringW(fontConds, drawX, y + (nFontCondsTall * nTextOffsetY++), color, POS_DEFAULT, L"BANNER");
 
 				if (pPlayer->InCond(TF_COND_DEFENSEBUFF))
-					H::Draw->String(fontConds, drawX, y + (nFontCondsTall * nTextOffsetY++), color, POS_DEFAULT, "BACKUP");
+					H::Draw->StringW(fontConds, drawX, y + (nFontCondsTall * nTextOffsetY++), color, POS_DEFAULT, L"BACKUP");
 
 				if (pPlayer->InCond(TF_COND_REGENONDAMAGEBUFF))
-					H::Draw->String(fontConds, drawX, y + (nFontCondsTall * nTextOffsetY++), color, POS_DEFAULT, "CONCH");
+					H::Draw->StringW(fontConds, drawX, y + (nFontCondsTall * nTextOffsetY++), color, POS_DEFAULT, L"CONCH");
 
 				if (!pPlayer->InCond(TF_COND_MEDIGUN_UBER_BULLET_RESIST))
 				{
 					if (pPlayer->InCond(TF_COND_MEDIGUN_SMALL_BULLET_RESIST))
-						H::Draw->String(fontConds, drawX, y + (nFontCondsTall * nTextOffsetY++), color, POS_DEFAULT, "BULLET(RES)");
+						H::Draw->StringW(fontConds, drawX, y + (nFontCondsTall * nTextOffsetY++), color, POS_DEFAULT, L"BULLET(RES)");
 				}
 				else
 				{
-					H::Draw->String(fontConds, drawX, y + (nFontCondsTall * nTextOffsetY++), color, POS_DEFAULT, "BULLET(UBER)");
+					H::Draw->StringW(fontConds, drawX, y + (nFontCondsTall * nTextOffsetY++), color, POS_DEFAULT, L"BULLET(UBER)");
 				}
 
 				if (!pPlayer->InCond(TF_COND_MEDIGUN_UBER_BLAST_RESIST))
 				{
 					if (pPlayer->InCond(TF_COND_MEDIGUN_SMALL_BLAST_RESIST))
-						H::Draw->String(fontConds, drawX, y + (nFontCondsTall * nTextOffsetY++), color, POS_DEFAULT, "EXPLOSION(RES)");
+						H::Draw->StringW(fontConds, drawX, y + (nFontCondsTall * nTextOffsetY++), color, POS_DEFAULT, L"EXPLOSION(RES)");
 				}
 				else
 				{
-					H::Draw->String(fontConds, drawX, y + (nFontCondsTall * nTextOffsetY++), color, POS_DEFAULT, "EXPLOSION(UBER)");
+					H::Draw->StringW(fontConds, drawX, y + (nFontCondsTall * nTextOffsetY++), color, POS_DEFAULT, L"EXPLOSION(UBER)");
 				}
 
 				if (!pPlayer->InCond(TF_COND_MEDIGUN_UBER_FIRE_RESIST))
 				{
 					if (pPlayer->InCond(TF_COND_MEDIGUN_SMALL_FIRE_RESIST))
-						H::Draw->String(fontConds, drawX, y + (nFontCondsTall * nTextOffsetY++), color, POS_DEFAULT, "FIRE(RES)");
+						H::Draw->StringW(fontConds, drawX, y + (nFontCondsTall * nTextOffsetY++), color, POS_DEFAULT, L"FIRE(RES)");
 				}
 				else
 				{
-					H::Draw->String(fontConds, drawX, y + (nFontCondsTall * nTextOffsetY++), color, POS_DEFAULT, "FIRE(UBER)");
+					H::Draw->StringW(fontConds, drawX, y + (nFontCondsTall * nTextOffsetY++), color, POS_DEFAULT, L"FIRE(UBER)");
 				}
 			}
 
@@ -781,7 +862,7 @@ void CESP::Run()
 
 				if (CFG::ESP_Players_Show_F2P && H::Entities->IsF2P(nPlayerIndex))
 				{
-					H::Draw->String(fontConds, drawX, y + (nFontCondsTall * nTagOffsetY++), CFG::Color_F2P, POS_LEFT, "F2P");
+					H::Draw->StringW(fontConds, drawX, y + (nFontCondsTall * nTagOffsetY++), CFG::Color_F2P, POS_LEFT, L"F2P");
 				}
 
 				if (CFG::ESP_Players_Show_Party)
@@ -789,6 +870,14 @@ void CESP::Run()
 					int nPartyIndex = H::Entities->GetPartyIndex(nPlayerIndex);
 					if (nPartyIndex > 0 && nPartyIndex <= 12)
 					{
+						// Format only when the party slot changed
+						auto &partyCache = GetESPPlayerTextCache(nPlayerIndex);
+						if (partyCache.m_nPartyKey != nPartyIndex)
+						{
+							partyCache.m_nPartyKey = nPartyIndex;
+							partyCache.m_wsParty = L"P";
+							partyCache.m_wsParty += std::to_wstring(nPartyIndex);
+						}
 						// Use array lookup instead of switch for better performance
 						static const Color_t* partyColors[] = {
 							nullptr,
@@ -796,7 +885,7 @@ void CESP::Run()
 							&CFG::Color_Party_5, &CFG::Color_Party_6, &CFG::Color_Party_7, &CFG::Color_Party_8,
 							&CFG::Color_Party_9, &CFG::Color_Party_10, &CFG::Color_Party_11, &CFG::Color_Party_12
 						};
-						H::Draw->String(fontConds, drawX, y + (nFontCondsTall * nTagOffsetY++), *partyColors[nPartyIndex], POS_LEFT, "P%d", nPartyIndex);
+						H::Draw->StringW(fontConds, drawX, y + (nFontCondsTall * nTagOffsetY++), *partyColors[nPartyIndex], POS_LEFT, partyCache.m_wsParty.c_str());
 					}
 				}
 			}
@@ -876,26 +965,33 @@ void CESP::Run()
 
 			if (CFG::ESP_Buildings_Name)
 			{
-				H::Draw->String(
+				H::Draw->StringW(
 					bldFontSmall,
 					x + (w / 2),
 					(y - (nBldFontSmallTall - 1)) - SPACING_Y,
 					textColor,
 					POS_CENTERX,
-					GetBuildingName(pBuilding)
+					GetESPLiteralWide(GetBuildingName(pBuilding))
 				);
 			}
 
 			if (CFG::ESP_Buildings_Health)
 			{
-				H::Draw->String(
+				// Format only when the value actually changed
+				const int nBuildingHealth = pBuilding->m_iHealth();
+				auto &healthCache = GetESPBuildingTextCache(pBuilding->entindex());
+				if (healthCache.m_nHealthKey != nBuildingHealth)
+				{
+					healthCache.m_nHealthKey = nBuildingHealth;
+					healthCache.m_wsHealth = std::to_wstring(nBuildingHealth);
+				}
+				H::Draw->StringW(
 					bldFontSmall,
 					x + w + SPACING_X,
 					y + (nBldFontSmallTall * nTextOffsetY++),
 					healthColor,
 					POS_DEFAULT,
-					"%d",
-					pBuilding->m_iHealth()
+					healthCache.m_wsHealth.c_str()
 				);
 			}
 
@@ -920,14 +1016,21 @@ void CESP::Run()
 
 			if (CFG::ESP_Buildings_Level)
 			{
-				H::Draw->String(
+				// Format only when the level changed
+				const int nBuildingLevel = pBuilding->m_iUpgradeLevel();
+				auto &levelCache = GetESPBuildingTextCache(pBuilding->entindex());
+				if (levelCache.m_nLevelKey != nBuildingLevel)
+				{
+					levelCache.m_nLevelKey = nBuildingLevel;
+					levelCache.m_wsLevel = std::to_wstring(nBuildingLevel);
+				}
+				H::Draw->StringW(
 					bldFontSmall,
 					x + w + SPACING_X,
 					y + (nBldFontSmallTall * nTextOffsetY++),
 					textColor,
 					POS_DEFAULT,
-					"%d",
-					pBuilding->m_iUpgradeLevel()
+					levelCache.m_wsLevel.c_str()
 				);
 			}
 
@@ -963,29 +1066,29 @@ void CESP::Run()
 
 				if (pBuilding->m_bBuilding())
 				{
-					H::Draw->String(bldFontConds, drawX, y + (tall * nTextOffsetY++), color, POS_DEFAULT, "BUILDING");
+					H::Draw->StringW(bldFontConds, drawX, y + (tall * nTextOffsetY++), color, POS_DEFAULT, L"BUILDING");
 				}
 
 				else
 				{
 					if (pBuilding->GetClassId() == ETFClassIds::CObjectSentrygun && pBuilding->As<C_ObjectSentrygun>()->m_iAmmoShells() == 0)
-						H::Draw->String(bldFontConds, drawX, y + (tall * nTextOffsetY++), color, POS_DEFAULT, "NOSHELLS");
+						H::Draw->StringW(bldFontConds, drawX, y + (tall * nTextOffsetY++), color, POS_DEFAULT, L"NOSHELLS");
 
 					if (!pBuilding->m_bMiniBuilding())
 					{
 						if (pBuilding->GetClassId() == ETFClassIds::CObjectSentrygun && pBuilding->As<C_ObjectSentrygun>()->m_iAmmoRockets() == 0)
 						{
 							if (pBuilding->m_iUpgradeLevel() == 3)
-								H::Draw->String(bldFontConds, drawX, y + (tall * nTextOffsetY++), color, POS_DEFAULT, "NOROCKETS");
+								H::Draw->StringW(bldFontConds, drawX, y + (tall * nTextOffsetY++), color, POS_DEFAULT, L"NOROCKETS");
 						}
 					}
 				}
 
 				if (pBuilding->IsDisabled())
-					H::Draw->String(bldFontConds, drawX, y + (tall * nTextOffsetY++), color, POS_DEFAULT, "DISABLED");
+					H::Draw->StringW(bldFontConds, drawX, y + (tall * nTextOffsetY++), color, POS_DEFAULT, L"DISABLED");
 
 				if (pBuilding->GetClassId() == ETFClassIds::CObjectSentrygun && pBuilding->As<C_ObjectSentrygun>()->m_bShielded())
-					H::Draw->String(bldFontConds, drawX, y + (tall * nTextOffsetY++), color, POS_DEFAULT, "WRANGLED");
+					H::Draw->StringW(bldFontConds, drawX, y + (tall * nTextOffsetY++), color, POS_DEFAULT, L"WRANGLED");
 			}
 		}
 	}
@@ -1025,13 +1128,13 @@ void CESP::Run()
 
 				if (CFG::ESP_World_Name)
 				{
-					H::Draw->String(
+					H::Draw->StringW(
 						worldFontSmall,
 						x + (w / 2),
 						(y - (worldFontSmall.m_nTall - 1)) - SPACING_Y,
 						textColor,
 						POS_CENTERX,
-						"health"
+						L"health"
 					);
 				}
 
@@ -1069,13 +1172,13 @@ void CESP::Run()
 
 				if (CFG::ESP_World_Name)
 				{
-					H::Draw->String(
+					H::Draw->StringW(
 						worldFontSmall,
 						x + (w / 2),
 						(y - (worldFontSmall.m_nTall - 1)) - SPACING_Y,
 						textColor,
 						POS_CENTERX,
-						"ammo"
+						L"ammo"
 					);
 				}
 
@@ -1134,13 +1237,13 @@ void CESP::Run()
 
 				if (CFG::ESP_World_Name)
 				{
-					H::Draw->String(
+					H::Draw->StringW(
 						worldFontSmall,
 						x + (w / 2),
 						(y - (worldFontSmall.m_nTall - 1)) - SPACING_Y,
 						textColor,
 						POS_CENTERX,
-						GetProjectileName(pEntity)
+						GetESPLiteralWide(GetProjectileName(pEntity))
 					);
 				}
 
@@ -1178,13 +1281,13 @@ void CESP::Run()
 
 				if (CFG::ESP_World_Name)
 				{
-					H::Draw->String(
+					H::Draw->StringW(
 						worldFontSmall,
 						x + (w / 2),
 						(y - (worldFontSmall.m_nTall - 1)) - SPACING_Y,
 						textColor,
 						POS_CENTERX,
-						"halloween gift"
+						L"halloween gift"
 					);
 				}
 
@@ -1222,13 +1325,13 @@ void CESP::Run()
 
 				if (CFG::ESP_World_Name)
 				{
-					H::Draw->String(
+					H::Draw->StringW(
 						worldFontSmall,
 						x + (w / 2),
 						(y - (worldFontSmall.m_nTall - 1)) - SPACING_Y,
 						textColor,
 						POS_CENTERX,
-						"money"
+						L"money"
 					);
 				}
 

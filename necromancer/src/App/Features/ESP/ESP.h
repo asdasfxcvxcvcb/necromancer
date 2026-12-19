@@ -9,6 +9,7 @@ class CESP
 
 public:
 	void Run();
+	void Store();
 };
 
 MAKE_SINGLETON_SCOPED(CESP, ESP, F);

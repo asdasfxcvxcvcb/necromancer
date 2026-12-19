@@ -97,7 +97,10 @@ MAKE_HOOK(IEngineVGuiInternal_Paint, Memory::GetVFunc(I::EngineVGui, 14), void, 
 	if (mode & PAINT_UIPANELS)
 	{
 		{
-			H::Draw->UpdateW2SMatrix();
+			// Only in-game features project world points; skip the two view
+			// calls on frames without a world (main menu, level load)
+			if (I::EngineClient->IsInGame())
+				H::Draw->UpdateW2SMatrix();
 
 #ifndef NECRO_UC_BUILD
 			ProcessPendingBanAlerts();

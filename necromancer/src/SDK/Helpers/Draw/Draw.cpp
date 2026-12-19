@@ -210,6 +210,50 @@ namespace
 		nWidth = it->second.m_nWidth;
 		nHeight = it->second.m_nHeight;
 	}
+
+	// Widens ASCII text into wszOut (nMax chars including the terminator).
+	// Returns false when the text holds a non-ASCII byte: those keep going
+	// through wsprintfW so their code page conversion is unchanged.
+	bool WidenAscii(const char *szText, wchar_t *wszOut, size_t nMax)
+	{
+		size_t n = 0;
+		for (; szText[n]; n++)
+		{
+			const unsigned char nChar = static_cast<unsigned char>(szText[n]);
+			if (nChar >= 0x80)
+				return false;
+			if (n + 1 >= nMax)
+				break;
+			wszOut[n] = static_cast<wchar_t>(nChar);
+		}
+		wszOut[n] = L'\0';
+		return true;
+	}
+}
+
+void CDraw::StringW(const CFont &font, int x, int y, Color_t clr, short pos, const wchar_t *wszText, int nLength)
+{
+	if (!wszText || !*wszText)
+		return;
+
+	if (nLength < 0)
+		nLength = int(wcslen(wszText));
+
+	if (pos)
+	{
+		int w = 0, h = 0;
+		GetDrawTextSize(font, wszText, w, h);
+
+		if (pos & POS_LEFT) { x -= w; }
+		if (pos & POS_TOP) { y -= h; }
+		if (pos & POS_CENTERX) { x -= (w / 2); }
+		if (pos & POS_CENTERY) { y -= (h / 2); }
+	}
+
+	I::MatSystemSurface->DrawSetTextPos(X(x), Y(y));
+	I::MatSystemSurface->DrawSetTextFont(IsTransformed() && font.m_dwScaledFont ? font.m_dwScaledFont : font.m_dwFont);
+	I::MatSystemSurface->DrawSetTextColor(clr.r, clr.g, clr.b, clr.a);
+	I::MatSystemSurface->DrawPrintText(wszText, nLength);
 }
 
 void CDraw::String(const CFont &font, int x, int y, Color_t clr, short pos, const char *str, ...)
@@ -218,29 +262,18 @@ void CDraw::String(const CFont &font, int x, int y, Color_t clr, short pos, cons
 		return;
 
 	va_list va_alist = {};
-	char cbuffer[1024] = { '\0' };
-	wchar_t wstr[1024] = { '\0' };
+	char cbuffer[1024];
+	wchar_t wstr[1024];
+	cbuffer[0] = '\0';
+	wstr[0] = L'\0';
 
 	va_start(va_alist, str);
 	vsnprintf_s(cbuffer, sizeof(cbuffer), _TRUNCATE, str, va_alist);
 	va_end(va_alist);
-	wsprintfW(wstr, L"%hs", cbuffer);
+	if (!WidenAscii(cbuffer, wstr, sizeof(wstr) / sizeof(wstr[0])))
+		wsprintfW(wstr, L"%hs", cbuffer);
 
-	if (pos)
-	{
-		int w = 0, h = 0;
-		GetDrawTextSize(font, wstr, w, h);
-
-		if (pos & POS_LEFT) { x -= w; }
-		if (pos & POS_TOP) { y -= h; }
-		if (pos & POS_CENTERX) { x -= (w / 2); }
-		if (pos & POS_CENTERY) { y -= (h / 2); }
-	}
-
-	I::MatSystemSurface->DrawSetTextPos(X(x), Y(y));
-	I::MatSystemSurface->DrawSetTextFont(IsTransformed() && font.m_dwScaledFont ? font.m_dwScaledFont : font.m_dwFont);
-	I::MatSystemSurface->DrawSetTextColor(clr.r, clr.g, clr.b, clr.a);
-	I::MatSystemSurface->DrawPrintText(wstr, int(wcslen(wstr)));
+	StringW(font, x, y, clr, pos, wstr);
 }
 
 void CDraw::String(const CFont &font, int x, int y, Color_t clr, short pos, const wchar_t *str, ...)
@@ -249,27 +282,14 @@ void CDraw::String(const CFont &font, int x, int y, Color_t clr, short pos, cons
 		return;
 
 	va_list va_alist{};
-	wchar_t wstr[1024] = { '\0' };
+	wchar_t wstr[1024];
+	wstr[0] = L'\0';
 
 	va_start(va_alist, str);
 	_vsnwprintf_s(wstr, sizeof(wstr) / sizeof(wchar_t), _TRUNCATE, str, va_alist);
 	va_end(va_alist);
 
-	if (pos)
-	{
-		int w = 0, h = 0;
-		GetDrawTextSize(font, wstr, w, h);
-
-		if (pos & POS_LEFT) { x -= w; }
-		if (pos & POS_TOP) { y -= h; }
-		if (pos & POS_CENTERX) { x -= (w / 2); }
-		if (pos & POS_CENTERY) { y -= (h / 2); }
-	}
-
-	I::MatSystemSurface->DrawSetTextPos(X(x), Y(y));
-	I::MatSystemSurface->DrawSetTextFont(IsTransformed() && font.m_dwScaledFont ? font.m_dwScaledFont : font.m_dwFont);
-	I::MatSystemSurface->DrawSetTextColor(clr.r, clr.g, clr.b, clr.a);
-	I::MatSystemSurface->DrawPrintText(wstr, int(wcslen(wstr)));
+	StringW(font, x, y, clr, pos, wstr);
 }
 
 void CDraw::Line(int x, int y, int x1, int y1, Color_t clr)

@@ -11,6 +11,7 @@
 #include "../Features/MoveSim/MoveSim.h"
 #include "../Features/NavBot/NavBot.h"
 #include "../Features/Misc/SkinChanger/SkinChanger.h"
+#include "../Features/ESP/ESP.h"
 #include "../../Utils/CrashHandler/CrashHandler.h"
 
 // SEH-safe entity validation — on high-player-count servers (40+), entity slots can be
@@ -202,7 +203,13 @@ MAKE_HOOK(IBaseClientDLL_FrameStageNotify, Memory::GetVFunc(I::BaseClientDLL, 35
 
 	// Skip ALL processing during level transitions
 	if (G::bLevelTransition)
+	{
+		// Key states are polled lazily per frame, so the input frame must still
+		// advance here or a key would stay frozen at its last state
+		if (curStage == FRAME_RENDER_START)
+			H::Input->Update();
 		return;
+	}
 
 	// Rejoin on kick - execute retry immediately when flag is set
 	if (G::bRejoinOnKickPending)
@@ -277,6 +284,8 @@ MAKE_HOOK(IBaseClientDLL_FrameStageNotify, Memory::GetVFunc(I::BaseClientDLL, 35
 				break;
 				
 			H::Entities->UpdateCache();
+			// Refresh ESP text once per tick instead of once per frame
+			F::ESP->Store();
 			F::CritHack->Store(); // Store player health for crit damage tracking
 			F::SkinChanger->FrameStageNotify();
 
