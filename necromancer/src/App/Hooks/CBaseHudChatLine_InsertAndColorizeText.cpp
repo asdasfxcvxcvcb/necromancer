@@ -6,7 +6,7 @@
 #include "../Features/Chat/AutoVoteLifted.h"
 #include <algorithm>
 
-MAKE_SIGNATURE(CBaseHudChatLine_InsertAndColorizeText, "client.dll", "44 89 44 24 ? 55 53 56 57", 0x0);
+MAKE_SIGNATURE(CBaseHudChatLine_InsertAndColorizeText, "client.dll", "44 89 44 24 ? 55 53 56 57 41 55 41 56 41 57", 0x0);
 
 // Convert wide string to UTF8
 static std::string WideToUTF8(const std::wstring& wstr)

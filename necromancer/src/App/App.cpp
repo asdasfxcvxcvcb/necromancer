@@ -60,13 +60,50 @@ void CApp::Start()
 	// Initialize crash handler first to catch any crashes during initialization
 	F::CrashHandler->Initialize();
 
-	while (!Memory::FindSignature("client.dll", "48 8B 0D ? ? ? ? 48 8B 10 48 8B 19 48 8B C8 FF 92"))
+	// The signature points at the instruction that loads the active client mode pointer from
+	// a global. The instruction is always in client.dll, but the global itself stays null
+	// until the game creates the client mode during client initialization. Resolving the
+	// signature into I::ClientModeShared before that leaves a null interface and crashes the
+	// client mode hooks (CreateMove/OverrideView/DoPostScreenSpaceEffects) on hook init.
+	// Wait for the loader signature, then for the pointer it loads to actually be populated.
+	const char* szClientModeSignature = "48 8B 0D ? ? ? ? 48 8B 10 48 8B 19 48 8B C8 FF 92";
+	const ULONGLONG ullWaitStart = GetTickCount64();
+	void* const* ppClientMode = nullptr;
+	for (;;)
 	{
+		if (!ppClientMode)
+		{
+			const auto dwClientModeSig = Memory::FindSignature("client.dll", szClientModeSignature);
+			if (dwClientModeSig)
+			{
+				ppClientMode = reinterpret_cast<void* const*>(Memory::RelToAbs(dwClientModeSig));
+			}
+		}
+
+		if (ppClientMode && *ppClientMode)
+		{
+			break;
+		}
+
+		// The signature exists, so this is TF2 - only time out instead of waiting forever
+		// when the client mode never gets created.
+		if (ppClientMode && GetTickCount64() - ullWaitStart >= 60000)
+		{
+			MessageBoxA(nullptr,
+				"Timed out waiting for the TF2 client mode to initialize.\n\n"
+				"Make sure you are injected into Team Fortress 2, then press OK to unload.",
+				"Necromancer - Critical Error", MB_OK | MB_ICONERROR);
+			bUnload = true;
+			return;
+		}
+
 		bUnload = GetAsyncKeyState(VK_F11) & 0x8000;
 		if (bUnload)
+		{
 			return;
+		}
 
-		Sleep(500);
+		Sleep(ppClientMode ? 50 : 500);
 	}
 
 	U::Storage->Init("Necromancer");
@@ -281,7 +318,8 @@ void CApp::Shutdown()
 		}
 	}
 	
-	I::CVar->ConsoleColorPrintf({ 255, 70, 70, 255 }, "[Necromancer] Unloaded, enjoy being a retarded legit!\n");
+	if (I::CVar)
+		I::CVar->ConsoleColorPrintf({ 255, 70, 70, 255 }, "[Necromancer] Unloaded, enjoy being a retarded legit!\n");
 
 	// Shutdown crash handler last
 	F::CrashHandler->Shutdown();

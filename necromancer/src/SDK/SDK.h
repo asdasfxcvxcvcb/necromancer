@@ -5,6 +5,7 @@
 #include <vector>
 #include <random>
 
+#include "../Utils/GameWindow.h"
 #include "TF2/IMatSystemSurface.h"
 #include "TF2/cdll_int.h"
 #include "TF2/icliententitylist.h"
@@ -76,30 +77,14 @@ MAKE_SIGNATURE(RenderGlowEffects, "client.dll", "48 89 6C 24 ? 48 89 74 24 ? 57 
 
 namespace SDKUtils
 {
-	inline BOOL CALLBACK TeamFortressWindow(HWND hwnd, LPARAM lParam) // do not use me
-	{
-		char windowTitle[1024];
-		GetWindowTextA(hwnd, windowTitle, sizeof(windowTitle));
-		if (std::string(windowTitle).find("Team Fortress 2 - ") == 0) // support both dx9 & vulkan
-			*reinterpret_cast<HWND*>(lParam) = hwnd;
-
-		return TRUE;
-	}
-
 	inline HWND GetTeamFortressWindow()
 	{
-		static HWND hwWindow = nullptr;
-		while (!hwWindow)
-		{
-			EnumWindows(TeamFortressWindow, reinterpret_cast<LPARAM>(&hwWindow));
-			Sleep(100);
-		}
-		return hwWindow;
+		return GameWindow::Get();
 	}
 
 	inline bool IsGameWindowInFocus()
 	{
-		return GetForegroundWindow() == SDKUtils::GetTeamFortressWindow();
+		return GameWindow::IsInFocus();
 	}
 
 	inline int* RandomSeed()

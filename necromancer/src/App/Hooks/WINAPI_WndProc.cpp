@@ -18,16 +18,35 @@ LRESULT __stdcall Hooks::WINAPI_WndProc::Func(HWND hWnd, UINT uMsg, WPARAM wPara
 			return 1;
 	}
 
+	if (!Original)
+		return DefWindowProc(hWnd, uMsg, wParam, lParam);
+
 	return CallWindowProc(Original, hWnd, uMsg, wParam, lParam);
 }
 
 void Hooks::WINAPI_WndProc::Init()
 {
-	hwWindow = SDKUtils::GetTeamFortressWindow();
+	// Bounded wait: the game window normally already exists when the cheat is
+	// injected, but never block initialization forever if it doesn't.
+	hwWindow = nullptr;
+	for (int i = 0; i < 100 && !hwWindow; ++i)
+	{
+		hwWindow = SDKUtils::GetTeamFortressWindow();
+		if (!hwWindow)
+			Sleep(50);
+	}
+
+	if (!hwWindow)
+		return;
+
 	Original = reinterpret_cast<WNDPROC>(SetWindowLongPtr(hwWindow, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(Func)));
 }
 
 void Hooks::WINAPI_WndProc::Release()
 {
-	SetWindowLongPtr(hwWindow, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(Original));
+	if (hwWindow && Original)
+	{
+		SetWindowLongPtr(hwWindow, GWLP_WNDPROC, reinterpret_cast<LONG_PTR>(Original));
+		Original = nullptr;
+	}
 }
