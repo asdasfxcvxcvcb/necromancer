@@ -7,6 +7,8 @@
 #include <vector>
 
 #include "../CFG.h"
+#include "../CustomModels/CustomModels.h"
+#include "../CustomModels/CustomWeaponModels.h"
 #include "GlovesData.h"
 #include "Models.h"
 
@@ -28,6 +30,18 @@ static bool IsSkySuffix(std::string &strSuffix)
 		ch = static_cast<char>(tolower(static_cast<unsigned char>(ch)));
 
 	return strSuffix == "rt" || strSuffix == "bk" || strSuffix == "lf" || strSuffix == "ft" || strSuffix == "up" || strSuffix == "dn";
+}
+
+// true if path sits inside prefix (not equal to it); both get normalized so
+// mixed separators cannot break the check
+static bool PathStartsWith(const std::filesystem::path &path, const std::filesystem::path &prefix)
+{
+	const auto strPath = path.lexically_normal().string();
+	const auto strPrefix = prefix.lexically_normal().string();
+
+	return strPath.size() > strPrefix.size()
+		&& !_strnicmp(strPath.c_str(), strPrefix.c_str(), strPrefix.size())
+		&& (strPath[strPrefix.size()] == '\\' || strPath[strPrefix.size()] == '/');
 }
 
 static void CollectLooseSkyNames(std::set<std::string> &setNames)
@@ -292,6 +306,10 @@ void CModels::OnLevelInit()
 
 	ScanAndMountPacks();
 	ExtractVPKs();
+
+	// the self-only weapon packs are never mounted - this builds their private
+	// copies instead (a no-op while the drop zone is empty)
+	F::CustomWeaponModels->OnLevelInit();
 }
 
 void CModels::OnLevelShutdown()
@@ -321,12 +339,27 @@ bool CModels::ConsumePendingFlush()
 	else
 		I::EngineClient->ClientCmd_Unrestricted("r_flushlod");
 
+	// the flush frees the self-only models' cached model pointers; they
+	// re-resolve on the next draw
+	F::CustomModels->Invalidate();
+	F::CustomWeaponModels->Invalidate();
+
 	I::CVar->ConsoleColorPrintf({ 197, 108, 240, 255 }, "[Necromancer] custom models: flushing the model cache for the next map load\n");
 	return true;
 }
 
 const std::vector<std::string> &CModels::GetSkyNames()
 {
+	// the skybox picker asks every frame while its group is on screen, so the
+	// loose .vmt listing runs at most every two seconds - and the list itself
+	// is rebuilt only when that listing changed, or Refresh / an extraction
+	// marked it dirty (the vpk trees and the stock skies are read for that)
+	const auto now = std::chrono::steady_clock::now();
+	if (!m_bSkyNamesDirty && now < m_tpNextSkyScan)
+		return m_vecSkyNames;
+
+	m_tpNextSkyScan = now + std::chrono::seconds(2);
+
 	std::set<std::string> setLoose;
 	CollectLooseSkyNames(setLoose);
 
@@ -422,6 +455,10 @@ void CModels::Refresh()
 	ScanAndMountPacks();
 	const int nNewModels = ExtractVPKs();
 	ApplyGloves();
+
+	// self-only weapon packs: rescans their drop zone and rebuilds the private
+	// copies, before the materials are reloaded below
+	F::CustomWeaponModels->Refresh();
 
 	if (nNewModels > 0)
 		m_bFlushPending = true;
@@ -541,6 +578,8 @@ void CModels::MountUserFolder()
 	std::filesystem::create_directories(userModels / "models" / "player", ec);
 	std::filesystem::create_directories(userModels / "materials" / "models" / "player", ec);
 	std::filesystem::create_directories(userModels / "materials" / "skybox", ec);
+	std::filesystem::create_directories(userModels / "own_player_model", ec);
+	std::filesystem::create_directories(userModels / "own_weapon_model", ec);
 
 	const auto readmePath = userModels / "README.txt";
 	{
@@ -556,6 +595,45 @@ void CModels::MountUserFolder()
 		out << "automatically, then click Refresh.\n\n";
 		out << "SKYBOXES\n";
 		out << "  Pick one from the search list in Visuals > Other2 > Custom Skybox.\n\n";
+		out << "SELF-ONLY CLASS MODELS (Visuals > Skins > Custom Player Models)\n";
+		out << "  Assign any model from the list to a class and only YOUR body\n";
+		out << "  renders it - every other player keeps the stock model. The list\n";
+		out << "  shows .mdl files from the own_player_model folder ONLY. Loose\n";
+		out << "  .mdl files go in there directly; .vpk packs dropped in there\n";
+		out << "  auto-extract to own_player_model_src (kept OUTSIDE this folder\n";
+		out << "  so pack contents can't shadow models for other players). Self\n";
+		out << "  copies land in models\\necromancer\\self and never shadow the\n";
+		out << "  stock class models. Assigning also copies the material folders the\n";
+		out << "  .mdl itself asks for ($cdmaterials) into user_models\\materials\n";
+		out << "  - added files only, stock ones are never replaced. If the pack\n";
+		out << "  ships c_<class>_arms.mdl the first-person hands swap in too.\n";
+		out << "  Pack FOLDERS dropped in here never mount as\n";
+		out << "  packs (loose .mdl and .vpk files are all it uses). A model only\n";
+		out << "  works on the class whose skeleton it was built on - the list\n";
+		out << "  names the classes a model fits next to it. Assigning a model\n";
+		out << "  turns the Skins > Custom Player Models Active box on for you.\n\n";
+		out << "SELF-ONLY WEAPON MODELS (Visuals > Skins > Custom Weapon Models)\n";
+		out << "  Drop a weapon pack into own_weapon_model and only YOUR weapons\n";
+		out << "  use it - every other player keeps the stock look. It keeps its\n";
+		out << "  tf\\custom layout, models and/or materials:\n";
+		out << "    own_weapon_model\\MyGun\\materials\\models\\weapons\\c_models\\...\n";
+		out << "    own_weapon_model\\MyGun\\models\\weapons\\c_models\\c_scattergun.mdl\n";
+		out << "  (.mdl files need their .vvd and .vtx next to them). The folder\n";
+		out << "  itself, one folder deep, and .vpk files all work; .vpk files\n";
+		out << "  auto-extract to own_weapon_model_src (kept OUTSIDE this folder).\n";
+		out << "  Nothing in there is ever mounted for everyone: private copies land\n";
+		out << "  under models\\necromancer\\self\\w\\<pack> and\n";
+		out << "  materials\\necromancer_w\\<pack>, and are swapped onto your own\n";
+		out << "  first-person viewmodel, the weapon on your back, your projectiles\n";
+		out << "  and your buildings only. The group's own Active box switches it on\n";
+		out << "  and off live. Nothing swaps on its own: like Custom Player Models\n";
+		out << "  assigns a body, Assign To picks the class and Select pack lists\n";
+		out << "  the packs - click one to make it that class's pack. The list only\n";
+		out << "  shows packs that have that class's weapons in them. A pick\n";
+		out << "  applies at once. Click the picked pack again (or Clear <class>)\n";
+		out << "  to put that class back on stock weapons. Needs Other2 > Custom\n";
+		out << "  Models Active. Class bodies and c_<class>_arms in there are\n";
+		out << "  ignored - those belong in own_player_model.\n\n";
 		out << "CLASS MODELS / VIEWMODEL ARMS\n";
 		out << "  Keep the pack's own folder layout inside its folder, nothing to\n";
 		out << "  rearrange. Models MUST be built on the original class skeleton\n";
@@ -647,11 +725,21 @@ int CModels::ScanAndMountPacks()
 	using AddSearchPathFn = void(__fastcall *)(void *, const char *, const char *, int);
 	const auto fnAddSearchPath = reinterpret_cast<AddSearchPathFn>(Memory::GetVFunc(pFileSystem, 7));
 
+	// own_player_model and own_weapon_model are the self-only drop zones -
+	// their content must never mount as a pack or it would shadow models for
+	// every player
+	const auto ownPlayerRoot = userModels / "own_player_model";
+	const auto ownWeaponRoot = userModels / "own_weapon_model";
+
 	int nPacks = 0;
 	std::error_code ecPacks;
 	for (std::filesystem::directory_iterator it(userModels, ecPacks), end; it != end && !ecPacks; it.increment(ecPacks))
 	{
 		if (!it->is_directory(ecPacks))
+			continue;
+
+		if (it->path() == ownPlayerRoot || PathStartsWith(it->path(), ownPlayerRoot)
+			|| it->path() == ownWeaponRoot || PathStartsWith(it->path(), ownWeaponRoot))
 			continue;
 
 		std::vector<std::filesystem::path> vecRoots;
@@ -705,6 +793,17 @@ int CModels::ExtractVPKs()
 	const auto& workFolder = U::Storage->GetWorkFolder();
 	const auto userModels = workFolder / "user_models";
 
+	// VPKs dropped into own_player_model extract to a private folder OUTSIDE
+	// user_models: their contents (usually models/player/*.mdl) would
+	// otherwise shadow the stock models for EVERY player, while the whole
+	// point of the self-only picker is that everyone else stays stock
+	const auto ownPlayerRoot = userModels / "own_player_model";
+	const auto ownPlayerSrc = workFolder / "own_player_model_src";
+	// same for the self-only weapon drop zone: a weapon pack in there must
+	// not become a replacement every player's weapon renders
+	const auto ownWeaponRoot = userModels / "own_weapon_model";
+	const auto ownWeaponSrc = workFolder / "own_weapon_model_src";
+
 	std::vector<std::filesystem::path> vecVpks;
 	std::error_code ec;
 	for (std::filesystem::recursive_directory_iterator it(userModels, ec), end; it != end; it.increment(ec))
@@ -730,21 +829,34 @@ int CModels::ExtractVPKs()
 
 	for (const auto &vpkPath : vecVpks)
 	{
+		// a weapon vpk extracts into a folder of its own under the src root,
+		// named after the file: the weapon pack scan makes one pack per
+		// folder, so two vpks dropped together are two picks instead of both
+		// melting into one called "vpk" (the player model side keeps its flat
+		// extraction - its picker lists every .mdl by file)
+		std::filesystem::path destRoot;
+		if (PathStartsWith(vpkPath, ownPlayerRoot))
+			destRoot = ownPlayerSrc;
+		else if (PathStartsWith(vpkPath, ownWeaponRoot))
+			destRoot = ownWeaponSrc / vpkPath.stem().string();
+		else
+			destRoot = userModels;
+
 		int nSkipped = 0, nModels = 0;
-		const int nExtracted = ExtractVpkFile(vpkPath, userModels, nSkipped, nModels);
+		const int nExtracted = ExtractVpkFile(vpkPath, destRoot, nSkipped, nModels);
 		nTotalModels += nModels;
 
 		if (nExtracted < 0)
 			I::CVar->ConsoleColorPrintf({ 255, 70, 70, 255 }, "[Necromancer] could not read vpk (not a valid vpk): %s\n", vpkPath.string().c_str());
 		else if (!nExtracted && !nSkipped)
 			I::CVar->ConsoleColorPrintf({ 255, 200, 70, 255 }, "[Necromancer] nothing to extract from: %s\n", vpkPath.filename().string().c_str());
-		else if (nExtracted)
-		{
-			if (nSkipped)
-				I::CVar->ConsoleColorPrintf({ 197, 108, 240, 255 }, "[Necromancer] extracted %i new file(s), %i up-to-date, from %s (loose in user_models, auto-mounted)\n", nExtracted, nSkipped, vpkPath.filename().string().c_str());
-			else
-				I::CVar->ConsoleColorPrintf({ 197, 108, 240, 255 }, "[Necromancer] extracted %i files from %s (loose in user_models, auto-mounted)\n", nExtracted, vpkPath.filename().string().c_str());
-		}
+			else if (nExtracted)
+			{
+				if (nSkipped)
+					I::CVar->ConsoleColorPrintf({ 197, 108, 240, 255 }, "[Necromancer] extracted %i new file(s), %i up-to-date, from %s (auto-extracted)\n", nExtracted, nSkipped, vpkPath.filename().string().c_str());
+				else
+					I::CVar->ConsoleColorPrintf({ 197, 108, 240, 255 }, "[Necromancer] extracted %i files from %s (auto-extracted)\n", nExtracted, vpkPath.filename().string().c_str());
+			}
 	}
 	return nTotalModels;
 }

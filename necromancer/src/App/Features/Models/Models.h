@@ -1,5 +1,6 @@
 #pragma once
 
+#include <chrono>
 #include <set>
 #include <string>
 #include <vector>
@@ -13,6 +14,7 @@ private:
 	bool m_bFlushPending = false;
 	bool m_bGlovesApplied = false;
 	bool m_bSkyNamesDirty = true;
+	std::chrono::steady_clock::time_point m_tpNextSkyScan = {}; // GetSkyNames lists the loose skybox folder at most every two seconds; the default is long ago, so the first ask lists it
 	std::set<std::string> m_setLooseNames;
 	std::vector<std::string> m_vecSkyNames;
 	std::vector<std::string> m_vecMountedPaths;
