@@ -3,6 +3,7 @@
 #include "../Features/Materials/Materials.h"
 #include "../Features/Outlines/Outlines.h"
 #include "../Features/FakeAngle/FakeAngle.h"
+#include "../Features/CustomModels/CustomModels.h"
 
 #include "../Features/CFG.h"
 #include "../Features/SpyCamera/SpyCamera.h"
@@ -20,6 +21,11 @@ MAKE_HOOK(IVModelRender_DrawModelExecute, Memory::GetVFunc(I::ModelRender, 19), 
 		CALL_ORIGINAL(ecx, state, pInfo, pCustomBoneToWorld);
 		return;
 	}
+
+	// Self-only class models: when this draw is the local player's body, the
+	// state gets patched to the assigned custom model before anything below
+	// draws it (normal pass, Materials/Outlines passes all inherit the patch)
+	F::CustomModels->OnDraw(state, pInfo);
 
 	// Provide the original DrawModelExecute function pointer to Materials
 	// so it can call it directly for lag record rendering (Amalgam approach)

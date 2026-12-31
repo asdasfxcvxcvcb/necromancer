@@ -11,12 +11,23 @@
 #include "../Features/Networking/Networking.h"
 #include "../Features/RapidFire/RapidFire.h"
 #include "../Features/Models/Models.h"
+#include "../Features/CustomModels/CustomModels.h"
+#include "../Features/CustomModels/CustomWeaponModels.h"
 
 MAKE_SIGNATURE(CL_Move, "engine.dll", "40 55 53 48 8D AC 24 ? ? ? ? B8 ? ? ? ? E8 ? ? ? ? 48 2B E0 83 3D", 0x0);
 
 MAKE_HOOK(CL_Move, Signatures::CL_Move.Get(), void, __fastcall,
 	float accumulated_extra_samples, bool bFinalTick)
 {
+	// Self-only class models: run the entity model switch here, outside of any
+	// render pass - SetModelByIndex frees the studio header a draw in progress
+	// could still be using, so it must never run from a draw hook.
+	F::CustomModels->OnTick();
+
+	// Self-only weapon models: same reason - the model switches and the
+	// material-only lookups run here, never from inside a draw
+	F::CustomWeaponModels->OnTick();
+
 	// During signon (not fully in game), call the original engine CL_Move.
 	// The rebuilt CL_Move has subtle differences in signon handling that can
 	// cause "Parsing game info" to hang indefinitely. Only use the rebuilt

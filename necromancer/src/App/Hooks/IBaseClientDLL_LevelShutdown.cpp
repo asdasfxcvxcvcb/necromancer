@@ -11,6 +11,7 @@
 #include "../Features/ChatESP/ChatESP.h"
 #include "../Features/Misc/SkinChanger/SkinChanger.h"
 #include "../Features/Models/Models.h"
+#include "../Features/CustomModels/CustomWeaponModels.h"
 
 MAKE_HOOK(IBaseClientDLL_LevelShutdown, Memory::GetVFunc(I::BaseClientDLL, 7), void, __fastcall,
 	void* ecx)
@@ -21,6 +22,10 @@ MAKE_HOOK(IBaseClientDLL_LevelShutdown, Memory::GetVFunc(I::BaseClientDLL, 7), v
 	F::Materials->CleanUp();
 	F::Outlines->CleanUp();
 	F::TF2Glow->CleanUp();
+
+	// while the level's entities are still being torn down: forgets the
+	// swapped weapon meshes without touching them
+	F::CustomWeaponModels->OnLevelShutdown();
 
 	// Wait for render thread to finish any in-progress operations
 	Sleep(100);
