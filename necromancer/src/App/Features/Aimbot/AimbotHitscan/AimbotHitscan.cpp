@@ -280,16 +280,6 @@ bool CAimbotHitscan::GetTarget(C_TFPlayer* pLocal, C_TFWeaponBase* pWeapon, cons
 
 	m_vecTargets.clear();
 
-	// targeting diagnostic: once per 0.5s dump the candidate pipeline (record
-	// counts, ideal age, per-candidate ages/fovs, trace verdicts) to the
-	// console while the aim key is down - chase "the aimbot won't target the
-	// record" reports without guessing
-	static float flLastDebugDump = 0.0f;
-	const bool bDebugDue = CFG::Aimbot_Hitscan_Targeting_Debug
-		&& (CFG::Aimbot_Always_On || H::Input->IsDown(CFG::Aimbot_Key))
-		&& static_cast<float>(Plat_FloatTime()) - flLastDebugDump >= 0.5f;
-	std::string sTargetDebug;
-
 	// Find player targets
 	if (CFG::Aimbot_Target_Players)
 	{
@@ -391,17 +381,11 @@ bool CAimbotHitscan::GetTarget(C_TFPlayer* pLocal, C_TFWeaponBase* pWeapon, cons
 						const Vec3 vCurPos = pPlayer->GetHitboxPos(nAimHitbox);
 						flCurFOV = Math::CalcFov(vLocalAngles, Math::CalcAngle(vLocalPos, vCurPos));
 					}
-					const bool bFovBlocked = bFakeLatencyActive
-						&& CFG::Aimbot_Hitscan_Sort == 0
-						&& flCurFOV > CFG::Aimbot_Hitscan_FOV;
+						const bool bFovBlocked = bFakeLatencyActive
+							&& CFG::Aimbot_Hitscan_Sort == 0
+							&& flCurFOV > CFG::Aimbot_Hitscan_FOV;
 
-					if (bDebugDue)
-						sTargetDebug += std::format("\n[Target] ent {} recs={} ideal={:.0f}ms range={:.0f}ms claim={:.0f}ms fake={:.0f}ms shift={:.0f}ms fovcur={:.1f}{}",
-							pPlayer->entindex(), nRecords, flIdealAge * 1000.f, flAgeTolerance * 1000.f,
-							F::LagRecords->GetServerLerp() * 1000.f, F::LagRecords->GetFakeLatency() * 1000.f,
-							flShiftOffset * 1000.f, flCurFOV, bFovBlocked ? " FOVBLOCK" : "");
-
-					// === Real model (current position) ===
+						// === Real model (current position) ===
 					// Always valid when no rewind is claimed - the server uses our cmd->tick_count as-is,
 					// so targeting the current model is accurate. SEOwnedDE always includes it.
 					// With fake latency or a delivered fake interp, server backtracks - skip current model entirely.
@@ -452,9 +436,6 @@ bool CAimbotHitscan::GetTarget(C_TFPlayer* pLocal, C_TFWeaponBase* pWeapon, cons
 									// Score: fake latency → age delta (closer to ideal = better), no fake latency → distance
 									const float flAgeDelta = fabsf(flInterpAge - flIdealAgeEff);
 									const float flScore = bFakeLatencyActive ? flAgeDelta : ((CFG::Aimbot_Hitscan_Sort == 0) ? flFOVTo : flDistTo);
-									if (bDebugDue)
-										sTargetDebug += std::format("\n[Target] ent {} cand interp age={:.0f}ms fov={:.1f} score={:.0f}",
-											pPlayer->entindex(), flInterpAge * 1000.f, flFOVTo, flScore);
 									candidates.push_back({ vPos, vAngleTo, bFakeLatencyActive ? flCurFOV : flFOVTo, flDistTo, s_interpRecord.SimulationTime, &s_interpRecord, flScore, flVel2D });
 								}
 							}
@@ -517,9 +498,6 @@ bool CAimbotHitscan::GetTarget(C_TFPlayer* pLocal, C_TFWeaponBase* pWeapon, cons
 
 							const float flAgeDelta = fabsf(flRecordAge - flIdealAgeEff);
 							const float flScore = bFakeLatencyActive ? flAgeDelta : ((CFG::Aimbot_Hitscan_Sort == 0) ? flFOVTo : flDistTo);
-							if (bDebugDue)
-								sTargetDebug += std::format("\n[Target] ent {} cand rec age={:.0f}ms fov={:.1f} score={:.0f}",
-									pPlayer->entindex(), flRecordAge * 1000.f, flFOVTo, flScore);
 							candidates.push_back({ vPos, vAngleTo, bFakeLatencyActive ? flCurFOV : flFOVTo, flDistTo, pRecord->SimulationTime, pRecord, flScore, flVel2D });
 						}
 					}
@@ -598,9 +576,6 @@ bool CAimbotHitscan::GetTarget(C_TFPlayer* pLocal, C_TFWeaponBase* pWeapon, cons
 				{
 					m_vecTargets.emplace_back(AimTarget_t { pPlayer, c.vPos, c.vAngleTo, c.flFOVTo, c.flDistTo }, nAimHitbox, c.flSimTime, c.pLagRecord);
 				}
-
-				if (bDebugDue && candidates.empty())
-					sTargetDebug += std::format("\n[Target] ent {} NO CANDIDATES (rewind active, nothing passed the gates)", pPlayer->entindex());
 			}
 			else
 			{
@@ -704,11 +679,6 @@ bool CAimbotHitscan::GetTarget(C_TFPlayer* pLocal, C_TFWeaponBase* pWeapon, cons
 
 		if (m_vecTargets.empty())
 		{
-			if (bDebugDue && !sTargetDebug.empty())
-			{
-				flLastDebugDump = static_cast<float>(Plat_FloatTime());
-				I::CVar->ConsoleColorPrintf({ 255, 150, 100, 255 }, "%s", sTargetDebug.c_str());
-			}
 			return false;
 		}
 	}
@@ -763,11 +733,6 @@ bool CAimbotHitscan::GetTarget(C_TFPlayer* pLocal, C_TFWeaponBase* pWeapon, cons
 
 					F::LagRecordMatrixHelper->Restore();
 
-					if (bDebugDue)
-						sTargetDebug += std::format("\n[Target] ent {} rec trace {} hitbox={}{}",
-							target.Entity->entindex(), bTraceResult ? "OK" : "FAIL", nHitHitbox,
-							bTraceResult && target.AimedHitbox == HITBOX_HEAD && nHitHitbox != HITBOX_HEAD ? " (head mismatch)" : "");
-
 					if (!bTraceResult)
 						continue;
 
@@ -806,20 +771,9 @@ bool CAimbotHitscan::GetTarget(C_TFPlayer* pLocal, C_TFWeaponBase* pWeapon, cons
 		}
 
 		outTarget = target;
-		if (bDebugDue)
-		{
-			sTargetDebug += "\n[Target] -> TARGETED";
-			flLastDebugDump = static_cast<float>(Plat_FloatTime());
-			I::CVar->ConsoleColorPrintf({ 100, 200, 255, 255 }, "%s", sTargetDebug.c_str());
-		}
 		return true;
 	}
 
-	if (bDebugDue && !sTargetDebug.empty())
-	{
-		flLastDebugDump = static_cast<float>(Plat_FloatTime());
-		I::CVar->ConsoleColorPrintf({ 255, 150, 100, 255 }, "%s", sTargetDebug.c_str());
-	}
 	return false;
 }
 
