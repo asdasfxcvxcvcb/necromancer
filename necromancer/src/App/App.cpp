@@ -22,7 +22,7 @@
 
 #include "Features/CFG.h"
 
-// Captures the user's original game settings before we override them
+// Capture the user's original game settings before we override them
 // This way new users get their own settings as defaults instead of forced values
 static void CaptureOriginalGameSettings()
 {
@@ -91,10 +91,10 @@ void CApp::Start()
 					"Press OK to unload.", missingInterfaces).c_str(),
 				"Necromancer - Critical Error", MB_OK | MB_ICONERROR);
 			bUnload = true;
-			return;
-		}
+		return;
 	}
-	
+	}
+
 	// Initialize TFPartyClient (for auto-queue feature)
 	// The signature points to a function that loads a global pointer via RIP-relative addressing
 	// We need to resolve the relative address to get the actual pointer location
@@ -120,14 +120,14 @@ void CApp::Start()
 	}
 
 	H::Draw->UpdateScreenSize();
-	
+
 	H::Fonts->Reload();
 
 	if (I::EngineClient->IsInGame() && I::EngineClient->IsConnected())
 	{
 		H::Entities->UpdateModelIndexes();
 	}
-	
+
 	U::HookManager->InitializeAllHooks();
 
 	Hooks::WINAPI_WndProc::Init();
@@ -196,6 +196,9 @@ void CApp::Loop()
 {
 	while (true)
 	{
+		// early injection can beat the game window - hook it the moment it exists
+		Hooks::WINAPI_WndProc::Init();
+
 		bool bShouldUnload = GetAsyncKeyState(VK_F11) & 0x8000 && SDKUtils::IsGameWindowInFocus() || bUnload;
 		if (bShouldUnload)
 			break;
