@@ -31,6 +31,8 @@
     <ClCompile Include="src\App\Features\Chat\Chat.cpp" />
     <ClCompile Include="src\App\Features\ChatESP\ChatESP.cpp" />
     <ClCompile Include="src\App\Features\Crits\Crits.cpp" />
+    <ClCompile Include="src\App\Features\CustomModels\CustomModels.cpp" />
+    <ClCompile Include="src\App\Features\CustomModels\CustomWeaponModels.cpp" />
     <ClCompile Include="src\App\Features\EnginePrediction\EnginePrediction.cpp" />
     <ClCompile Include="src\App\Features\ESP\ESP.cpp" />
     <ClCompile Include="src\App\Features\FakeAngle\FakeAngle.cpp" />
@@ -89,6 +91,7 @@
     <ClCompile Include="src\App\Features\WorldModulation\WorldModulation.cpp" />
     <ClCompile Include="src\App\Hooks\CAchievementMgr_CheckAchievementsEnabled.cpp" />
     <ClCompile Include="src\App\Hooks\CBaseAnimating_Interpolate.cpp" />
+    <ClCompile Include="src\App\Hooks\CBaseAnimating_SetModelByIndex.cpp" />
     <ClCompile Include="src\App\Hooks\CBaseAnimating_SetupBones.cpp" />
     <ClCompile Include="src\App\Hooks\CBaseEntity_AddVar.cpp" />
     <ClCompile Include="src\App\Hooks\CBaseEntity_BaseInterpolatePart1.cpp" />
@@ -142,6 +145,7 @@
     <ClCompile Include="src\App\Hooks\CTFPlayer_MaybeDrawRailgunBeam.cpp" />
     <ClCompile Include="src\App\Hooks\CTFPlayer_UpdateClientSideAnimation.cpp" />
     <ClCompile Include="src\App\Hooks\CTFPlayerInventory_GetMaxItemCount.cpp" />
+    <ClCompile Include="src\App\Hooks\CTFPlayerModelPanel_SetModelInt.cpp" />
     <ClCompile Include="src\App\Hooks\CTFPlayerPanel_GetTeam.cpp" />
     <ClCompile Include="src\App\Hooks\CTFPlayerShared_InCond.cpp" />
     <ClCompile Include="src\App\Hooks\CTFPlayerShared_IsPlayerDominated.cpp" />
@@ -255,6 +259,8 @@
     <ClInclude Include="src\App\Features\Chat\Chat.h" />
     <ClInclude Include="src\App\Features\ChatESP\ChatESP.h" />
     <ClInclude Include="src\App\Features\Crits\Crits.h" />
+    <ClInclude Include="src\App\Features\CustomModels\CustomModels.h" />
+    <ClInclude Include="src\App\Features\CustomModels\CustomWeaponModels.h" />
     <ClInclude Include="src\App\Features\EnginePrediction\EnginePrediction.h" />
     <ClInclude Include="src\App\Features\ESP\ESP.h" />
     <ClInclude Include="src\App\Features\FakeAngle\FakeAngle.h" />
