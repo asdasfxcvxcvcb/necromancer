@@ -19,6 +19,8 @@
 #include "../../CheaterDatabase/CheaterDatabase.h"
 #endif
 #include "../Models/Models.h"
+#include "../CustomModels/CustomModels.h"
+#include "../CustomModels/CustomWeaponModels.h"
 #include <filesystem>
 #include <fstream>
 #include <map>
@@ -2044,7 +2046,7 @@ bool CMenu::InputKey(const char *szLabel, int &nKeyOut)
 	m_nCursorY += h + CFG::Menu_Spacing_Y;
 	return bCallback;
 }
-bool CMenu::Button(const char *szLabel, bool bActive, int nCustomWidth)
+bool CMenu::Button(const char *szLabel, bool bActive, int nCustomWidth, const char *szBody)
 {
 	bool bCallback = false;
 	int x = m_nCursorX;
@@ -2059,7 +2061,7 @@ bool CMenu::Button(const char *szLabel, bool bActive, int nCustomWidth)
 	w += CFG::Menu_Spacing_X * 2;
 	h += CFG::Menu_Spacing_Y - 1;
 	bool bHovered = IsHovered(x, y, w, h, nullptr);
-	TrackControl(szLabel, nullptr, 4, bHovered);
+	TrackControl(szLabel, nullptr, 4, bHovered, szBody);
 	const std::uint64_t nButtonKey = MenuWidgetKey("btn_", szLabel);
 	float& currentHover = m_buttonHoverStates.try_emplace(nButtonKey, 0.0f).first->second;
 	float targetHover = (bHovered || bActive) ? 1.0f : 0.0f;
@@ -2180,6 +2182,114 @@ bool CMenu::TagButton(int x, int y, int w, int h, const std::wstring &sLabel, co
 	H::Draw->EndClipping();
 
 	return bClicked;
+}
+
+bool CMenu::PickerRow(const char *szLabel, bool bActive, const char *szBody, const char *szRight)
+{
+	bool bCallback = false;
+	const int x = m_nCursorX;
+	const int y = m_nCursorY;
+
+	// the full inner width of the group box, like a slider; 20 tall against
+	// a button's ~17, with 1px between rows
+	const int w = m_nLastGroupBoxW - (CFG::Menu_Spacing_X * 4);
+	const int h = 20;
+
+	// cuts a label into the width it has, whole utf-8 characters off the tail
+	// until a "..." fits - menu rows are narrow and pack names are not
+	auto FitText = [this](const char *szText, int nMaxW)
+	{
+		std::string str = szText ? szText : "";
+		if (TextWidthUtf8(str.c_str()) <= nMaxW)
+			return str;
+
+		while (str.size() > 1)
+		{
+			while (!str.empty() && (static_cast<unsigned char>(str.back()) & 0xC0) == 0x80)
+				str.pop_back();
+			if (str.size() > 1)
+				str.pop_back();
+
+			const std::string strFit = str + "...";
+			if (TextWidthUtf8(strFit.c_str()) <= nMaxW)
+				return strFit;
+		}
+
+		return std::string();
+	};
+
+	bool bHovered = IsHovered(x, y, w, h, nullptr);
+	TrackControl(szLabel, nullptr, 4, bHovered, szBody);
+
+	const std::uint64_t nKey = MenuWidgetKey("pick_", szLabel);
+	float &currentHover = m_buttonHoverStates.try_emplace(nKey, 0.0f).first->second;
+	const float targetHover = (bHovered || bActive) ? 1.0f : 0.0f;
+	currentHover += (targetHover - currentHover) * 10.0f * I::GlobalVars->frametime;
+	currentHover = std::max(0.0f, std::min(1.0f, currentHover));
+	float &pressState = m_buttonPressStates.try_emplace(nKey, 0.0f).first->second;
+	if (bHovered && H::Input->IsPressed(VK_LBUTTON) && !m_bClickConsumed)
+	{
+		bCallback = m_bClickConsumed = true;
+		pressState = 1.0f;
+	}
+	pressState *= 0.85f;
+	if (pressState < 0.01f)
+		pressState = 0.0f;
+
+	const Color_t clr = CFG::Menu_Accent_Primary;
+	const Color_t clrTextActive = CFG::Menu_Text_Active;
+	const Color_t clrTextInactive = CFG::Menu_Text_Inactive;
+
+	// a 3px accent bar down the left edge while the row is on, the row itself
+	// filling with the accent the more it is hovered / on
+	H::Draw->Rect(x, y, w, h, { clr.r, clr.g, clr.b, static_cast<byte>(6 + currentHover * 34) });
+	H::Draw->Rect(x, y, 3, h, { clr.r, clr.g, clr.b, static_cast<byte>(60 + currentHover * 195) });
+	if (currentHover > 0.4f)
+		H::Draw->OutlinedRect(x, y, w, h, { clr.r, clr.g, clr.b, static_cast<byte>((currentHover - 0.4f) * 255 / 0.6f) });
+
+	Color_t clrName = bActive ? clrTextActive : clrTextInactive;
+	if (!bActive && currentHover > 0.01f)
+	{
+		clrName.r = static_cast<byte>(clrName.r + (clrTextActive.r - clrName.r) * currentHover);
+		clrName.g = static_cast<byte>(clrName.g + (clrTextActive.g - clrName.g) * currentHover);
+		clrName.b = static_cast<byte>(clrName.b + (clrTextActive.b - clrName.b) * currentHover);
+	}
+
+	int nNameX = x + 3 + CFG::Menu_Spacing_X;
+	int nNameEnd = 0;
+
+	// the right side: an explicit caption (what a weapon list row carries) or
+	// the ON / OFF badge
+	if (szRight && *szRight)
+	{
+		const std::string strRight = FitText(szRight, w / 2);
+		const int nRightW = TextWidthUtf8(strRight.c_str());
+		const int nRightX = x + w - CFG::Menu_Spacing_X * 2 - nRightW;
+		H::Draw->String(H::Fonts->Get(EFonts::Menu), nRightX, y + (h / 2) - 1, bActive ? clrTextActive : clrTextInactive, POS_CENTERY, strRight.c_str());
+		nNameEnd = nRightX - CFG::Menu_Spacing_X * 2;
+	}
+	else
+	{
+		// the badge: a small bordered box on the right reading ON or OFF
+		static const int nBadgeW = TextWidthUtf8("OFF") + CFG::Menu_Spacing_X * 4;
+		const int nBadgeX = x + w - nBadgeW - CFG::Menu_Spacing_X;
+		const int nBadgeY = y + (h - 13) / 2;
+		H::Draw->Rect(nBadgeX, nBadgeY, nBadgeW, 13, { clr.r, clr.g, clr.b, bActive ? static_cast<byte>(200) : static_cast<byte>(28 + currentHover * 40) });
+		H::Draw->OutlinedRect(nBadgeX, nBadgeY, nBadgeW, 13, { clr.r, clr.g, clr.b, bActive ? static_cast<byte>(255) : static_cast<byte>(120) });
+		H::Draw->String(H::Fonts->Get(EFonts::Menu), nBadgeX + nBadgeW / 2, nBadgeY + 6, bActive ? Color_t{ 0, 0, 0, 255 } : clrTextInactive, POS_CENTERXY, bActive ? "ON" : "OFF");
+		nNameEnd = nBadgeX - CFG::Menu_Spacing_X;
+	}
+
+	// the name, cut into the room the right side leaves (the clip keeps a
+	// missed measure or a hovered scale from spilling anything over)
+	const std::string strName = FitText(szLabel, nNameEnd - nNameX);
+	H::Draw->StartClipping(nNameX, y, nNameEnd - nNameX, h);
+	H::Draw->String(H::Fonts->Get(EFonts::Menu), nNameX, y + (h / 2) - 1, clrName, POS_CENTERY, strName.c_str());
+	H::Draw->EndClipping();
+
+	m_nCursorY += h + 1;
+	m_nLastButtonW = w;
+	return bCallback;
 }
 
 struct TextInputState_t
@@ -2466,10 +2576,12 @@ bool CMenu::SelectSingle(const char *szLabel, int &nVar, const std::vector<std::
 	if (m_mapStates[&nVar])
 	{
 		bool bSelectRegionHovered = IsHovered(x, y + (nTextH + CFG::Menu_Spacing_Y), w, h * static_cast<int>(vecSelects.size()), &nVar);
-		if (H::Input->IsPressed(VK_LBUTTON) && !m_bClickConsumed && !bSelectRegionHovered) {
-			m_bClickConsumed = true;
+		// a click outside the list just closes it - NOT consumed: while the
+		// list is open every other control is unhoverable (IsHovered's modal
+		// check), so eating the click here wasted it - a Clear pressed while
+		// an open list sat over it needed a second click to land
+		if (H::Input->IsPressed(VK_LBUTTON) && !m_bClickConsumed && !bSelectRegionHovered)
 			m_mapStates[&nVar] = false;
-		}
 	}
 	if (m_mapStates[&nVar])
 	{
@@ -2566,10 +2678,10 @@ bool CMenu::SelectMulti(const char *szLabel, std::vector<std::pair<const char *,
 	if (m_mapStates[&vecSelects])
 	{
 		bool bSelectRegionHovered = IsHovered(x, y + (nTextH + CFG::Menu_Spacing_Y), w, h * static_cast<int>(vecSelects.size() + 1), &vecSelects);
-		if (H::Input->IsPressed(VK_LBUTTON) && !m_bClickConsumed && !bSelectRegionHovered) {
-			m_bClickConsumed = true;
+		// same as SelectSingle: a click outside the list closes it without
+		// consuming, so the control under the cursor still gets the click
+		if (H::Input->IsPressed(VK_LBUTTON) && !m_bClickConsumed && !bSelectRegionHovered)
 			m_mapStates[&vecSelects] = false;
-		}
 	}
 	if (m_mapStates[&vecSelects])
 	{
@@ -5350,16 +5462,66 @@ void CMenu::MainWindow()
 		}
 		if (VisualsTab == EVisualsTabs::SKINCHANGER)
 		{
-			anchor_x = m_nCursorX;
-			anchor_y = m_nCursorY;
-			GroupBoxStart("Skin Changer", 150);
+			// movable groups like Exploits/Misc/NavBot: drag a group by its title
+			// into another column or slot; where it lands saves with the config
+			int nContentX = m_nCursorX;
+			int nContentY = m_nCursorY;
+			int nContentW = CFG::Menu_Width - (CFG::Menu_Spacing_X * 4);
+			int nContentH = CFG::Menu_Height - m_nCursorY - CFG::Menu_Spacing_Y * 2;
+			auto LoadGroupBoxPosition = [](int configVal) -> std::pair<EGroupBoxColumn, int> {
+				int col = configVal / 100;
+				int order = configVal % 100;
+				return { static_cast<EGroupBoxColumn>(std::clamp(col, 0, 2)), order };
+			};
+			static bool bSkinsInitialized = false;
+			if (!bSkinsInitialized)
+			{
+				auto [col1, ord1] = LoadGroupBoxPosition(CFG::Menu_GroupBox_Skins_SkinChanger);
+				auto [col2, ord2] = LoadGroupBoxPosition(CFG::Menu_GroupBox_Skins_Killstreak);
+				auto [col3, ord3] = LoadGroupBoxPosition(CFG::Menu_GroupBox_Skins_WeaponModels);
+				auto [col4, ord4] = LoadGroupBoxPosition(CFG::Menu_GroupBox_Skins_Sheen);
+				auto [col5, ord5] = LoadGroupBoxPosition(CFG::Menu_GroupBox_Skins_PlayerModels);
+				RegisterGroupBox("Skins", "Skin Changer", col1, ord1, 150, EGroupBoxSize::EXTRA_SMALL);
+				RegisterGroupBox("Skins", "Killstreak", col2, ord2, 150, EGroupBoxSize::SMALL);
+				RegisterGroupBox("Skins", "Custom Weapon Models", col3, ord3, 150, EGroupBoxSize::SMALL);
+				RegisterGroupBox("Skins", "Killstreak Sheen", col4, ord4, 150, EGroupBoxSize::MEDIUM);
+				RegisterGroupBox("Skins", "Custom Player Models", col5, ord5, 150, EGroupBoxSize::VERY_BIG);
+				bSkinsInitialized = true;
+			}
+			{
+				auto [col1, ord1] = LoadGroupBoxPosition(CFG::Menu_GroupBox_Skins_SkinChanger);
+				auto [col2, ord2] = LoadGroupBoxPosition(CFG::Menu_GroupBox_Skins_Killstreak);
+				auto [col3, ord3] = LoadGroupBoxPosition(CFG::Menu_GroupBox_Skins_WeaponModels);
+				auto [col4, ord4] = LoadGroupBoxPosition(CFG::Menu_GroupBox_Skins_Sheen);
+				auto [col5, ord5] = LoadGroupBoxPosition(CFG::Menu_GroupBox_Skins_PlayerModels);
+				if (m_mapGroupBoxes.find("Skins_Skin Changer") != m_mapGroupBoxes.end()) {
+					m_mapGroupBoxes["Skins_Skin Changer"].m_nColumn = col1;
+					m_mapGroupBoxes["Skins_Skin Changer"].m_nOrderInColumn = ord1;
+				}
+				if (m_mapGroupBoxes.find("Skins_Killstreak") != m_mapGroupBoxes.end()) {
+					m_mapGroupBoxes["Skins_Killstreak"].m_nColumn = col2;
+					m_mapGroupBoxes["Skins_Killstreak"].m_nOrderInColumn = ord2;
+				}
+				if (m_mapGroupBoxes.find("Skins_Custom Weapon Models") != m_mapGroupBoxes.end()) {
+					m_mapGroupBoxes["Skins_Custom Weapon Models"].m_nColumn = col3;
+					m_mapGroupBoxes["Skins_Custom Weapon Models"].m_nOrderInColumn = ord3;
+				}
+				if (m_mapGroupBoxes.find("Skins_Killstreak Sheen") != m_mapGroupBoxes.end()) {
+					m_mapGroupBoxes["Skins_Killstreak Sheen"].m_nColumn = col4;
+					m_mapGroupBoxes["Skins_Killstreak Sheen"].m_nOrderInColumn = ord4;
+				}
+				if (m_mapGroupBoxes.find("Skins_Custom Player Models") != m_mapGroupBoxes.end()) {
+					m_mapGroupBoxes["Skins_Custom Player Models"].m_nColumn = col5;
+					m_mapGroupBoxes["Skins_Custom Player Models"].m_nOrderInColumn = ord5;
+				}
+			}
+			m_mapGroupBoxes["Skins_Skin Changer"].m_fnRenderContent = [this]()
 			{
 				CheckBox("Active", CFG::SkinChanger_Active);
 				CheckBox("Australium", CFG::SkinChanger_Australium);
 				CheckBox("Festivized", CFG::SkinChanger_Festivized);
-			}
-			GroupBoxEnd();
-			GroupBoxStart("Killstreak", 150);
+			};
+			m_mapGroupBoxes["Skins_Killstreak"].m_fnRenderContent = [this]()
 			{
 				SelectSingle("Tier", CFG::SkinChanger_Killstreak_Tier, {
 					{ "Off", 0 },
@@ -5393,11 +5555,192 @@ void CMenu::MainWindow()
 						{ "Hypno-Beam", 7 }
 					});
 				}
-			}
-			GroupBoxEnd();
-			m_nCursorX += m_nLastGroupBoxW + (CFG::Menu_Spacing_X * 2);
-			m_nCursorY = anchor_y;
-			GroupBoxStart("Killstreak Sheen", 150);
+			};
+			m_mapGroupBoxes["Skins_Custom Weapon Models"].m_fnRenderContent = [this]()
+			{
+				// packs from user_models\own_weapon_model, laid out like tf\custom - on
+				// this player's own weapons only (viewmodel, the weapon on their
+				// back, projectiles, buildings); every other player keeps stock.
+				// Laid out like the Tags list: the Assign To class's weapons one
+				// row each, what each carries on the right, and clicking a
+				// weapon opens its pack list - a page like a tag's settings
+				// page, every pack on it with its ON / OFF state
+				CheckBox("Active", CFG::CustomWeaponModels_Active);
+
+				// the weapon this player drops on death carries the pack's model
+				// too - only their own drop, and only a weapon the class has a
+				// pack for
+				CheckBox("Drop Custom Weapon", CFG::CustomWeaponModels_Drop);
+
+				// the custom weapon pack the class picked goes in the hand of
+				// the HUD's 3D class panel too - its own switch, on whatever
+				// player model that panel shows (the body follows Custom Player
+				// Models' 3D HUD Model, not this one)
+				CheckBox("3D HUD Weapon", CFG::CustomWeaponModels_Hud);
+
+				// ---- which pack each class carries, weapon by weapon ----
+				static int nAssignClass = 1;
+				static int nPickWeapon = -1; // the weapon whose pack list is open (a kSlot* value); -1 = the weapon list
+				static constexpr const char *pszClassNames[] = { "", "Scout", "Sniper", "Soldier", "Demoman", "Medic", "Heavy", "Pyro", "Spy", "Engineer" };
+
+				SelectSingle("Assign To", nAssignClass, {
+					{ "Scout", 1 },
+					{ "Sniper", 2 },
+					{ "Soldier", 3 },
+					{ "Demoman", 4 },
+					{ "Medic", 5 },
+					{ "Heavy", 6 },
+					{ "Pyro", 7 },
+					{ "Spy", 8 },
+					{ "Engineer", 9 }
+					});
+
+				const int nClass = (nAssignClass >= 1 && nAssignClass <= 9) ? nAssignClass : 1;
+				const char *pszAssignName = pszClassNames[nClass];
+
+				// the weapons the class can carry, in loadout order: the three
+				// weapon slots, plus what sits outside them - the Engineer's
+				// toolbox, demolition pda and buildings, the Spy's sapper and
+				// watches. (The Spy has no secondary weapons.)
+				struct WeaponEntry_t { const char *pszName; int nSlot; };
+				static constexpr WeaponEntry_t aCombatWeapons[] = {
+					{ "Primary", CCustomWeaponModels::kSlotPrimary },
+					{ "Secondary", CCustomWeaponModels::kSlotSecondary },
+					{ "Melee", CCustomWeaponModels::kSlotMelee }
+				};
+				static constexpr WeaponEntry_t aEngineerWeapons[] = {
+					{ "Primary", CCustomWeaponModels::kSlotPrimary },
+					{ "Secondary", CCustomWeaponModels::kSlotSecondary },
+					{ "Melee", CCustomWeaponModels::kSlotMelee },
+					{ "Toolbox", CCustomWeaponModels::kSlotBuilding },
+					{ "PDA", CCustomWeaponModels::kSlotPda },
+					{ "Buildings", CCustomWeaponModels::kSlotBuildables }
+				};
+				static constexpr WeaponEntry_t aSpyWeapons[] = {
+					{ "Primary", CCustomWeaponModels::kSlotPrimary },
+					{ "Melee", CCustomWeaponModels::kSlotMelee },
+					{ "Sapper", CCustomWeaponModels::kSlotBuilding },
+					{ "Watch", CCustomWeaponModels::kSlotPda }
+				};
+				const WeaponEntry_t *pWeapons = nClass == 9 ? aEngineerWeapons : nClass == 8 ? aSpyWeapons : aCombatWeapons;
+				const int nWeaponCount = nClass == 9 ? 6 : nClass == 8 ? 4 : 3;
+
+				// a pack list open on a weapon the switched-to class does not
+				// carry goes back to the weapon list
+				bool bPageOpen = false;
+				for (int nIt = 0; nIt < nWeaponCount; nIt++)
+					bPageOpen = bPageOpen || pWeapons[nIt].nSlot == nPickWeapon;
+				if (!bPageOpen)
+					nPickWeapon = -1;
+
+				// the lists are only asked for while they are on screen - the
+				// scan behind them runs throttled, like the player model list's
+				const auto &vecPacks = F::CustomWeaponModels->GetPackNames();
+
+				if (nPickWeapon < 0)
+				{
+					// the weapon list. Picks are only WRITTEN from the pack
+					// list: the tick pump puts them on outside any draw (a
+					// model switch frees what a draw in progress could still be
+					// using), and the autosave fires off MarkConfigChanged 2s
+					// after the last change - without it the picks are gone on
+					// the next inject
+					for (int nIt = 0; nIt < nWeaponCount; nIt++)
+					{
+						const WeaponEntry_t &weapon = pWeapons[nIt];
+						std::string &strPick = *F::CustomWeaponModels->PickVar(nClass, weapon.nSlot);
+						const bool bCustom = !F::CustomWeaponModels->IsStockPick(strPick);
+
+						// what the weapon carries - the pack, or stock - is the
+						// row's right caption
+						const std::string strRight = bCustom ? strPick : std::string("Stock");
+						const std::string strDesc = bCustom
+							? std::string("Your own ") + pszAssignName + " " + weapon.pszName + " carries " + strPick + ". Click to pick another pack for it - the pack list can put the weapon back on stock too."
+							: std::string("Click to pick which pack replaces your own ") + pszAssignName + " " + weapon.pszName + " - the stock model stays until a pack is picked.";
+						if (PickerRow(weapon.pszName, bCustom, strDesc.c_str(), strRight.c_str()))
+							nPickWeapon = weapon.nSlot;
+					}
+
+					// a pick whose pack is not in the folder any more: nothing
+					// is built from it until another pack is picked (the first
+					// such weapon only - the rows above are the full list)
+					if (F::CustomWeaponModels->IsBuilt())
+					{
+						for (int nIt = 0; nIt < nWeaponCount; nIt++)
+						{
+							std::string &strPick = *F::CustomWeaponModels->PickVar(nClass, pWeapons[nIt].nSlot);
+							if (F::CustomWeaponModels->IsStockPick(strPick) || F::CustomWeaponModels->HasBuiltPack(strPick))
+								continue;
+
+							Button((std::string("pack \"") + strPick + "\" is gone - pick another").c_str(), false, 0, "The pack this weapon picked is not in own_weapon_model any more, so the weapon keeps its stock model. Open the weapon here and pick another pack.");
+							break;
+						}
+					}
+
+					if (vecPacks.empty())
+						Button("no pack in own_weapon_model", false, 0, "Drop a pack laid out like tf\\custom (<pack>\\models and/or <pack>\\materials) into user_models\\own_weapon_model - a .vpk dropped in there works too - then click Refresh under Other2 > Custom Models (or change map).");
+				}
+				else
+				{
+					// the pack list for one weapon, the way a tag's settings
+					// page opens from the tag list
+					const char *pszWeaponName = "weapon";
+					for (int nIt = 0; nIt < nWeaponCount; nIt++)
+					{
+						if (pWeapons[nIt].nSlot == nPickWeapon)
+						{
+							pszWeaponName = pWeapons[nIt].pszName;
+							break;
+						}
+					}
+
+					if (Button("< Back to Weapons", false, 110, "Back to the class's weapon list. A pick is written when it is clicked, and the autosave saves the config two seconds after the last change."))
+						nPickWeapon = -1;
+
+					std::string &strPick = *F::CustomWeaponModels->PickVar(nClass, nPickWeapon);
+
+					H::Draw->String(H::Fonts->Get(EFonts::Menu), m_nCursorX, m_nCursorY, CFG::Menu_Text_Inactive, POS_DEFAULT, "packs for your %s %s - click one to put it on", pszAssignName, pszWeaponName);
+					m_nCursorY += H::Fonts->Get(EFonts::Menu).m_nTall + CFG::Menu_Spacing_Y;
+
+					// the packs whose files carry this weapon, each with its ON
+					// / OFF state. Packs naming other weapons stay on those
+					// classes' and slots' lists - the Engineer's toolbox page
+					// must not offer a scout's scattergun pack. A pack whose
+					// files name nothing known counts as carrying everything,
+					// and a pack this weapon already carries always shows -
+					// even when its files say otherwise, so it can be clicked
+					// back off
+					int nShownPacks = 0;
+					for (const auto &strKey : vecPacks)
+					{
+						if (strPick != strKey && !F::CustomWeaponModels->PackSupportsSlot(strKey, nClass, nPickWeapon))
+							continue;
+
+						const bool bInUse = strPick == strKey;
+						const std::string strDesc = std::string("Click to put this pack on your own ") + pszAssignName + " " + pszWeaponName + " - it replaces whatever pack the weapon carried. Click it again to put the weapon back on stock.";
+						if (PickerRow(strKey.c_str(), bInUse, strDesc.c_str()))
+						{
+							strPick = bInUse ? std::string() : strKey;
+							MarkConfigChanged();
+						}
+						nShownPacks++;
+					}
+
+					if (vecPacks.empty())
+						Button("no pack in own_weapon_model", false, 0, "Drop a pack laid out like tf\\custom (<pack>\\models and/or <pack>\\materials) into user_models\\own_weapon_model - a .vpk dropped in there works too - then click Refresh under Other2 > Custom Models (or change map).");
+					else if (!nShownPacks)
+						Button((std::string("no pack for your ") + pszAssignName + " " + pszWeaponName).c_str(), false, 0, "Every pack in the folder names other weapons than this one - the packs sit under those classes' and slots' lists. Drop a pack replacing this weapon, laid out like tf\\custom, then click Refresh under Other2 > Custom Models (or change map).");
+
+					// the pick is not in the folder any more: nothing is built
+					// from it until another pack is clicked
+					if (!vecPacks.empty() && F::CustomWeaponModels->IsBuilt() && !F::CustomWeaponModels->IsStockPick(strPick) && !F::CustomWeaponModels->HasBuiltPack(strPick))
+						Button((std::string("pack \"") + strPick + "\" is gone").c_str(), false, 0, "The pack picked for this weapon is not in own_weapon_model any more, so the weapon keeps its stock model. Pick another pack.");
+				}
+
+				if (!CFG::Models_Active)
+					Button("needs Other2 > Custom Models Active", false, 0, "Custom models are loaded out of user_models, which only Other2 > Custom Models > Active mounts.");
+			};
+			m_mapGroupBoxes["Skins_Killstreak Sheen"].m_fnRenderContent = [this]()
 			{
 				CheckBox("Force Sheen", CFG::Visuals_Sheen_Active);
 				if (CFG::Visuals_Sheen_Active)
@@ -5432,8 +5775,198 @@ void CMenu::MainWindow()
 						ColorPicker("Color", CFG::Color_Sheen_Tint);
 					}
 				}
-			}
-			GroupBoxEnd();
+			};
+			m_mapGroupBoxes["Skins_Custom Player Models"].m_fnRenderContent = [this]()
+			{
+				static int nAssignClass = 1;
+				static bool bShowBodyList = false;
+				static bool bShowHandsList = false;
+				static constexpr const char *pszClassNames[] = { "", "Scout", "Sniper", "Soldier", "Demoman", "Medic", "Heavy", "Pyro", "Spy", "Engineer" };
+
+				CheckBox("Active", CFG::CustomModels_Active);
+				// the HUD's 3D class panel follows the swaps while this is on:
+				// the custom player model goes on it (off leaves it on the stock
+				// class model). The custom weapon in its hand has its own
+				// switch under Custom Weapon Models (3D HUD Weapon)
+				CheckBox("3D HUD Model", CFG::CustomModels_Hud);
+
+				SelectSingle("Assign To", nAssignClass, {
+					{ "Scout", 1 },
+					{ "Sniper", 2 },
+					{ "Soldier", 3 },
+					{ "Demoman", 4 },
+					{ "Medic", 5 },
+					{ "Heavy", 6 },
+					{ "Pyro", 7 },
+					{ "Spy", 8 },
+					{ "Engineer", 9 }
+					});
+
+				const int nClass = (nAssignClass >= 1 && nAssignClass <= 9) ? nAssignClass : 1;
+				const char *pszAssignName = pszClassNames[nClass];
+				const int nClassBit = 1 << nClass;
+
+				// "scout.mdl (Ghost)" for "Ghost/models/player/scout.mdl"; the pack
+				// goes in front of the name instead when two packs share a file name
+				const auto SourceLabel = [](const std::string &strName, bool bPackFirst) {
+					if (strName.empty())
+						return std::string("custom");
+
+					const size_t uFile = strName.rfind('/');
+					const std::string strFile = uFile == std::string::npos ? strName : strName.substr(uFile + 1);
+					const size_t uPack = strName.find('/');
+					const std::string strPack = uPack == std::string::npos ? std::string() : strName.substr(0, uPack);
+					if (strPack.empty())
+						return strFile;
+
+					return bPackFirst ? strPack + "\\" + strFile : strFile + " (" + strPack + ")";
+				};
+
+				// ---- body ----
+				// A model only works on the class whose skeleton it was built on:
+				// picked for any other class, the load refuses it and stock stays
+				// (ResolveCache, the console says why). So the list leaves those
+				// models out, the way the weapon pack list leaves out packs
+				// without the class's weapons: a model only shows under the
+				// class it fits
+				if (Button("Select custom body", bShowBodyList, 0, "Opens the list of player models in user_models\\own_player_model - only the ones built on the class's skeleton, so every model listed works for it. Clicking one makes it your own body for the class chosen under Assign To."))
+					bShowBodyList = !bShowBodyList;
+
+				// a file name two packs share is told apart by its pack
+				const auto NameIsShared = [](const std::vector<ModelEntry_t> &vecEntries, const ModelEntry_t &entry) {
+					for (const auto &other : vecEntries)
+					{
+						if (&other != &entry && other.m_bArms == entry.m_bArms && other.m_strFile == entry.m_strFile)
+							return true;
+					}
+
+					return false;
+				};
+
+				if (bShowBodyList)
+				{
+					// the list is only asked for while it is on screen - asking every
+					// frame would keep its folder scan running for a tab that
+					// just sits open
+					const auto &vecEntries = F::CustomModels->GetModelEntries();
+
+					int nBodies = 0;
+					int nFitting = 0;
+					for (const auto &entry : vecEntries)
+					{
+						if (entry.m_bArms)
+							continue;
+
+						nBodies++;
+
+						// a model built on another class's skeleton would only be
+						// refused by the load, so it is not listed here at all - it
+						// shows under the class it was built for. Fit unknown (no
+						// stock model could be read): nothing is held back
+						if (entry.m_bFitKnown && !(entry.m_nFitClasses & nClassBit))
+							continue;
+
+						nFitting++;
+
+						const bool bInUse = (entry.m_nBodyClasses & nClassBit) != 0;
+						const std::string strLabel = SourceLabel(entry.m_strName, NameIsShared(vecEntries, entry));
+
+						// the assign call below only writes the CFG strings - the
+						// autosave fires off MarkConfigChanged 2s after the last
+						// change, so without this the pick never reaches autosave_1
+						// and is gone on the next inject (same for the hands below)
+						const std::string strDesc = std::string("Click to use this model as your own ") + pszAssignName + " body. Only your model changes." + (bInUse ? " Click it again to go back to the stock body." : "");
+						if (PickerRow(strLabel.c_str(), bInUse, strDesc.c_str()))
+						{
+							// an ON row is the clear: the assign does not toggle by
+							// itself, it would re-copy the same model
+							if (bInUse)
+							{
+								F::CustomModels->ClearClass(nClass);
+								MarkConfigChanged();
+							}
+							else if (F::CustomModels->AssignToClass(nClass, entry))
+								MarkConfigChanged();
+						}
+					}
+
+					if (!nBodies)
+						Button("no models in own_player_model", false, 0, "Drop player models (loose .mdl files or a .vpk) into user_models\\own_player_model, then click Refresh under Other2 > Custom Models (or change map).");
+					else if (!nFitting)
+						Button((std::string("none is built for ") + pszAssignName).c_str(), false, 0, "The models in the folder are built on other classes' skeletons. A model is listed under the class it was built for - pick that class under Assign To to use it.");
+				}
+
+				if (!F::CustomModels->GetClassPath(nClass).empty() && Button((std::string("Clear ") + pszAssignName).c_str(), false, 0, "Puts the class back on its stock model (the hands with it)."))
+				{
+					F::CustomModels->ClearClass(nClass);
+					MarkConfigChanged();
+				}
+
+				// ---- first-person hands ----
+				// Any c_*_arms model from own_player_model as this class's hands.
+				// A hands model only works on the class it was built for (its rig
+				// has to match) - the load refuses a mismatched skeleton with a
+				// console message, the hands then stay stock. So the list leaves
+				// those models out too, like the body list above
+				if (Button("Select custom hands", bShowHandsList, 0, "Opens the list of hands models (c_*_arms) in user_models\\own_player_model - only the ones built on the class's hands skeleton. Clicking one makes them your own first-person hands for the class chosen under Assign To."))
+					bShowHandsList = !bShowHandsList;
+
+				if (bShowHandsList)
+				{
+					const auto &vecEntries = F::CustomModels->GetModelEntries();
+
+					int nArms = 0;
+					int nFitting = 0;
+					for (const auto &entry : vecEntries)
+					{
+						if (!entry.m_bArms)
+							continue;
+
+						nArms++;
+
+						// the body list's filter: a hands model built on another
+						// class's rig would only be refused
+						if (entry.m_bFitKnown && !(entry.m_nFitClasses & nClassBit))
+							continue;
+
+						nFitting++;
+
+						const bool bInUse = (entry.m_nArmsClasses & nClassBit) != 0;
+						const std::string strLabel = SourceLabel(entry.m_strName, NameIsShared(vecEntries, entry));
+
+						const std::string strDesc = std::string("Click to use this model as your own ") + pszAssignName + " hands." + (bInUse ? " Click it again to go back to the stock hands." : "");
+						if (PickerRow(strLabel.c_str(), bInUse, strDesc.c_str()))
+						{
+							// the body list's ON-row clear
+							if (bInUse)
+							{
+								F::CustomModels->ClearHands(nClass);
+								MarkConfigChanged();
+							}
+							else if (F::CustomModels->AssignHandsToClass(nClass, entry))
+								MarkConfigChanged();
+						}
+					}
+
+					if (!nArms)
+						Button("no hands models in own_player_model", false, 0, "Only c_*_arms models (a player model's first-person arms) go here - drop them into user_models\\own_player_model, then click Refresh under Other2 > Custom Models.");
+					else if (!nFitting)
+						Button((std::string("none is built for ") + pszAssignName).c_str(), false, 0, "The hands models in the folder are built on other classes' skeletons. A hands model is listed under the class it was built for - pick that class under Assign To to use it.");
+				}
+
+				if (!F::CustomModels->GetClassArmsPath(nClass).empty() && Button((std::string("Clear Hands ") + pszAssignName).c_str(), false, 0, "Puts the class back on its stock first-person hands."))
+				{
+					F::CustomModels->ClearHands(nClass);
+					MarkConfigChanged();
+				}
+
+				if (!I::MDLCache)
+					Button("unavailable (MDLCache missing)", false);
+
+				if (!CFG::Models_Active)
+					Button("needs Other2 > Custom Models Active", false, 0, "Custom models are loaded out of user_models, which only Other2 > Custom Models > Active mounts.");
+			};
+			RenderDraggableGroupBoxes("Skins", nContentX, nContentY, nContentW, nContentH);
 		}
 		if (VisualsTab == EVisualsTabs::COLORS)
 		{
@@ -10146,6 +10679,11 @@ void CMenu::HandleGroupBoxDrag()
 				else if (id == "NavBot_Weapon") CFG::Menu_GroupBox_NavBot_Weapon = configValue;
 				else if (id == "NavBot_Auto Scope") CFG::Menu_GroupBox_NavBot_AutoScope = configValue;
 				else if (id == "NavBot_EXTREME Perf") CFG::Menu_GroupBox_NavBot_Performance = configValue;
+				else if (id == "Skins_Skin Changer") CFG::Menu_GroupBox_Skins_SkinChanger = configValue;
+				else if (id == "Skins_Killstreak") CFG::Menu_GroupBox_Skins_Killstreak = configValue;
+				else if (id == "Skins_Custom Weapon Models") CFG::Menu_GroupBox_Skins_WeaponModels = configValue;
+				else if (id == "Skins_Killstreak Sheen") CFG::Menu_GroupBox_Skins_Sheen = configValue;
+				else if (id == "Skins_Custom Player Models") CFG::Menu_GroupBox_Skins_PlayerModels = configValue;
 			};
 			for (const auto& boxId : newOrder)
 			{

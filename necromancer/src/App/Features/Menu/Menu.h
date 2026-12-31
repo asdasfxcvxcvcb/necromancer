@@ -192,7 +192,10 @@ private:
 	bool SliderFloat(const char *szLabel, float &flVar, float flMin, float flMax, float flStep, const char *szFormat);
 	bool SliderInt(const char *szLabel, int &nVar, int nMin, int nMax, int nStep);
 	bool InputKey(const char *szLabel, int &nKeyOut);
-	bool Button(const char *szLabel, bool bActive = false, int nCustomWidth = 0);
+	// szBody is the hover description's text; without one the panel falls back
+	// to its generic "Runs <group> - <label>", which says nothing about a
+	// button whose label is a file name or a state line
+	bool Button(const char *szLabel, bool bActive = false, int nCustomWidth = 0, const char *szBody = nullptr);
 	bool playerListButton(const wchar_t *label, int nCustomWidth, Color_t clr, bool center_txt);
 	bool InputText(const char *szLabel, const char *szLabel2, std::string &strOutput, int nMaxLen = 128);
 	bool SelectSingle(const char *szLabel, int &nVar, const std::vector<std::pair<const char *, int>> &vecSelects);
@@ -201,6 +204,14 @@ private:
 	// Self-placed text button for the tag controls, which lay their rows out by
 	// hand. Doesn't move the cursor; true on click.
 	bool TagButton(int x, int y, int w, int h, const std::wstring &sLabel, const Color_t &clr, const char *szTip);
+	// A row of a picker list (custom models, weapon packs): the name on the
+	// left, an ON / OFF badge on the right. ON while bActive - the row fills
+	// with the accent and the badge reads ON; clicking an ON row turns it off
+	// again. Full group width, taller than a button, so a long list reads like
+	// a list. szRight (optional) replaces the badge with a right-aligned value
+	// caption - what a weapon list row carries. Labels and captions that do
+	// not fit are cut into "..." so nothing runs out of the row. True on click
+	bool PickerRow(const char *szLabel, bool bActive, const char *szBody, const char *szRight = nullptr);
 	// Width of a string in menu design units, using the same font the draw call
 	// picks - the scaled one while the layout transform is on. Measuring the
 	// plain font instead lands short and drifts carets into the letters.
