@@ -36,7 +36,6 @@ namespace CFG
 	CFGVAR(Aimbot_Hitscan_Fake_Latency, 0.0f); // Fake latency in milliseconds (0-900ms)
 	CFGVAR(Aimbot_Hitscan_Fake_Interp, 0.0f); // Claimed cl_interp in ms (0-1000ms) - pushed raw to the server via NET_SetConVar, raises the lagcomp rewind ceiling
 	CFGVAR(Aimbot_Hitscan_Hitchance, 0); // Hitchance percentage (0 = disabled, 1-100 = required hit %)
-	CFGVAR(Aimbot_Hitscan_Targeting_Debug, false); // print the hitscan targeting decisions (records/ages/traces) to the console
 	CFGVAR(Aimbot_Hitscan_Pellet_Visibility_Scale, 0.50f); // 0.30 - 0.80 recommended
 	CFGVAR(Aimbot_Hitscan_Scan_Head, true);
 	CFGVAR(Aimbot_Hitscan_Scan_Body, true);
@@ -971,6 +970,98 @@ namespace CFG
 	CFGVAR(SkinChanger_Killstreak_Effect, 0);
 	CFGVAR(SkinChanger_Botkiller, 0);
 
+	// Self-only class models: swaps just the local player's body to a model
+	// from the user_models folder; every other player keeps the stock model.
+	// The Arms_ vars hold the pack's first-person hands (assigned
+	// automatically when the pack ships the class's c_<class>_arms.mdl).
+	CFGVAR(CustomModels_Active, false);
+	// the HUD's 3D class panel model follows the swap too (off = it stays stock)
+	CFGVAR(CustomModels_Hud, true);
+	CFGVAR(CustomModels_Path_Scout, std::string({ "" }));
+	CFGVAR(CustomModels_Path_Sniper, std::string({ "" }));
+	CFGVAR(CustomModels_Path_Soldier, std::string({ "" }));
+	CFGVAR(CustomModels_Path_Demoman, std::string({ "" }));
+	CFGVAR(CustomModels_Path_Medic, std::string({ "" }));
+	CFGVAR(CustomModels_Path_Heavy, std::string({ "" }));
+	CFGVAR(CustomModels_Path_Pyro, std::string({ "" }));
+	CFGVAR(CustomModels_Path_Spy, std::string({ "" }));
+	CFGVAR(CustomModels_Path_Engineer, std::string({ "" }));
+	CFGVAR(CustomModels_Arms_Scout, std::string({ "" }));
+	CFGVAR(CustomModels_Arms_Sniper, std::string({ "" }));
+	CFGVAR(CustomModels_Arms_Soldier, std::string({ "" }));
+	CFGVAR(CustomModels_Arms_Demoman, std::string({ "" }));
+	CFGVAR(CustomModels_Arms_Medic, std::string({ "" }));
+	CFGVAR(CustomModels_Arms_Heavy, std::string({ "" }));
+	CFGVAR(CustomModels_Arms_Pyro, std::string({ "" }));
+	CFGVAR(CustomModels_Arms_Spy, std::string({ "" }));
+	CFGVAR(CustomModels_Arms_Engineer, std::string({ "" }));
+
+	// Self-only weapon models: packs dropped into user_models\own_weapon_model
+	// apply to the local player's own weapons only (viewmodel, the weapon on
+	// their back, projectiles, buildings); every other player keeps stock.
+	// Does nothing while that folder is empty
+	CFGVAR(CustomWeaponModels_Active, true);
+	// whether the weapon this player drops on death carries the pack's model
+	// like the one they held did (Skins > Custom Weapon Models > Drop Custom
+	// Weapon) - off leaves that drop on the stock model, which is what every
+	// other player's drop always shows
+	CFGVAR(CustomWeaponModels_Drop, true);
+	// whether the weapon in the hand of the HUD's 3D class panel carries the
+	// pack the class picked for it too (Skins > Custom Weapon Models > 3D HUD
+	// Weapon) - off leaves that weapon on the stock model, whatever body the
+	// panel shows. Its own switch: the panel's player model follows
+	// CustomModels_Hud, this one only the weapon
+	CFGVAR(CustomWeaponModels_Hud, true);
+	// which pack from own_weapon_model each class's own weapons use (the Skins >
+	// Custom Weapon Models group writes them under Assign To, one row per
+	// weapon): empty = stock - nothing is applied until a pack is picked, the
+	// way Custom Player Models works; a pack key = that pack only; "<stock>" is
+	// the same, left by older builds. A class picks one pack per loadout slot -
+	// the three weapon slots (primary, secondary, melee) for every class, the
+	// Engineer's toolbox and the Spy's sapper (building), the Spy's watches
+	// (pda) and the Engineer's buildings (buildables); a slot pick names the
+	// pack whose copies go on THAT slot's weapons, and picking another pack for
+	// a slot replaces the one it had - so a class can carry a different custom
+	// model on every weapon
+	CFGVAR(CustomWeaponModels_Pack_Scout, std::string({ "" }));
+	CFGVAR(CustomWeaponModels_Pack_Sniper, std::string({ "" }));
+	CFGVAR(CustomWeaponModels_Pack_Soldier, std::string({ "" }));
+	CFGVAR(CustomWeaponModels_Pack_Demoman, std::string({ "" }));
+	CFGVAR(CustomWeaponModels_Pack_Medic, std::string({ "" }));
+	CFGVAR(CustomWeaponModels_Pack_Heavy, std::string({ "" }));
+	CFGVAR(CustomWeaponModels_Pack_Pyro, std::string({ "" }));
+	CFGVAR(CustomWeaponModels_Pack_Spy, std::string({ "" }));
+	CFGVAR(CustomWeaponModels_Pack_Engineer, std::string({ "" }));
+	// the SECONDARY and MELEE loadout slots' picks, same rules as the primary
+	// ones above (the Spy has no secondary weapons - his sapper and watches sit
+	// in the building and pda picks at the bottom)
+	CFGVAR(CustomWeaponModels_Pack_Scout_Secondary, std::string({ "" }));
+	CFGVAR(CustomWeaponModels_Pack_Scout_Melee, std::string({ "" }));
+	CFGVAR(CustomWeaponModels_Pack_Sniper_Secondary, std::string({ "" }));
+	CFGVAR(CustomWeaponModels_Pack_Sniper_Melee, std::string({ "" }));
+	CFGVAR(CustomWeaponModels_Pack_Soldier_Secondary, std::string({ "" }));
+	CFGVAR(CustomWeaponModels_Pack_Soldier_Melee, std::string({ "" }));
+	CFGVAR(CustomWeaponModels_Pack_Demoman_Secondary, std::string({ "" }));
+	CFGVAR(CustomWeaponModels_Pack_Demoman_Melee, std::string({ "" }));
+	CFGVAR(CustomWeaponModels_Pack_Medic_Secondary, std::string({ "" }));
+	CFGVAR(CustomWeaponModels_Pack_Medic_Melee, std::string({ "" }));
+	CFGVAR(CustomWeaponModels_Pack_Heavy_Secondary, std::string({ "" }));
+	CFGVAR(CustomWeaponModels_Pack_Heavy_Melee, std::string({ "" }));
+	CFGVAR(CustomWeaponModels_Pack_Pyro_Secondary, std::string({ "" }));
+	CFGVAR(CustomWeaponModels_Pack_Pyro_Melee, std::string({ "" }));
+	CFGVAR(CustomWeaponModels_Pack_Spy_Melee, std::string({ "" }));
+	CFGVAR(CustomWeaponModels_Pack_Engineer_Secondary, std::string({ "" }));
+	CFGVAR(CustomWeaponModels_Pack_Engineer_Melee, std::string({ "" }));
+	// the weapons that sit outside the three weapon slots: the Engineer's
+	// toolbox and the Spy's sapper (building), the Engineer's buildings - sentry,
+	// dispenser, teleporters (buildables) - and the Engineer's demolition pda
+	// and the Spy's invisibility watches (pda)
+	CFGVAR(CustomWeaponModels_Pack_Engineer_Building, std::string({ "" }));
+	CFGVAR(CustomWeaponModels_Pack_Spy_Building, std::string({ "" }));
+	CFGVAR(CustomWeaponModels_Pack_Engineer_Buildables, std::string({ "" }));
+	CFGVAR(CustomWeaponModels_Pack_Engineer_Pda, std::string({ "" }));
+	CFGVAR(CustomWeaponModels_Pack_Spy_Pda, std::string({ "" }));
+
 	CFGVAR(Soundpad_Active, true);
 	CFGVAR(Soundpad_Volume, 100.0f);
 	CFGVAR(Soundpad_Speed, 1.0f);
@@ -1137,6 +1228,13 @@ namespace CFG
 	CFGVAR(Menu_GroupBox_Aim_Hitscan, 100);
 	CFGVAR(Menu_GroupBox_Aim_Projectile, 200);
 	CFGVAR(Menu_GroupBox_Aim_Melee, 201);
+
+	// Skins tab
+	CFGVAR(Menu_GroupBox_Skins_SkinChanger, 0);    // Left column, order 0
+	CFGVAR(Menu_GroupBox_Skins_Killstreak, 1);     // Left column, order 1
+	CFGVAR(Menu_GroupBox_Skins_WeaponModels, 2);   // Left column, order 2
+	CFGVAR(Menu_GroupBox_Skins_Sheen, 100);        // Middle column, order 0
+	CFGVAR(Menu_GroupBox_Skins_PlayerModels, 101); // Middle column, order 1
 
 #pragma endregion
 }
