@@ -53,72 +53,73 @@ std::vector<int> pattern_to_byte(const char *pattern)
 
 std::uintptr_t Memory::FindSignature(const char *szModule, const char *szPattern)
 {
-	// Try GetModuleHandle first (DLL already loaded), then LoadLibrary (DLL on disk but not loaded yet)
+	// GetModuleHandle only - no LoadLibrary fallback. The injector's manual map
+	// runs our init while the game's threads are suspended; if any of them holds
+	// the loader lock, LoadLibraryA from here deadlocks the whole process and the
+	// game freezes with no error. Every module we scan is already loaded in the
+	// game by injection time, so the fallback only ever fired on a broken setup -
+	// and a missing module now just fails its signature into a visible
+	// AssertCustom box instead of a silent hang.
 	auto hMod = GetModuleHandleA(szModule);
 	if (!hMod)
-		hMod = LoadLibraryA(szModule);
+		return 0x0;
 
-	if (hMod)
-	{
 #ifdef _DEBUG
 #define DEBUG_SIG
 #endif
 
-		/// Get module information to search in the given module
-		MODULEINFO module_info;
-		if (!GetModuleInformation(GetCurrentProcess(), hMod, &module_info, sizeof(MODULEINFO)))
-		{
+	/// Get module information to search in the given module
+	MODULEINFO module_info;
+	if (!GetModuleInformation(GetCurrentProcess(), hMod, &module_info, sizeof(MODULEINFO)))
+	{
 #ifdef DEBUG_SIG
-			MessageBox(nullptr, std::format("GetModuleInformation {} failed\n", szPattern).c_str(), "", 0);
+		MessageBox(nullptr, std::format("GetModuleInformation {} failed\n", szPattern).c_str(), "", 0);
 #endif
-			return {};
-		}
-
-		/// The region where we will search for the byte sequence
-		const auto image_size = module_info.SizeOfImage;
-
-		/// Check if the image is faulty
-		if (!image_size)
-			return {};
-
-		/// Convert IDA-Style signature to a byte sequence
-		const auto pattern_bytes = pattern_to_byte(szPattern);
-
-		const auto image_bytes = reinterpret_cast<byte *>(hMod);
-
-		const auto signature_size = pattern_bytes.size();
-		const int *signature_bytes = pattern_bytes.data();
-
-		/// Now loop through all bytes and check if the byte sequence matches
-		for (auto i = 0ul; i < image_size - signature_size; ++i)
-		{
-			auto byte_sequence_found = true;
-
-			/// Go through all bytes from the signature and check if it matches
-			for (auto j = 0ul; j < signature_size; ++j)
-			{
-				if (image_bytes[i + j] != signature_bytes[j] /// Bytes don't match
-					&& signature_bytes[j] != -1)             /// Byte isn't a wildcard either, WHAT THE HECK
-				{
-					byte_sequence_found = false;
-					break;
-				}
-			}
-
-			/// All good, now return the right address
-			if (byte_sequence_found)
-				return { reinterpret_cast<std::uintptr_t>(&image_bytes[i]) };
-		}
-
-#if defined DEBUG_SIG
-		//MessageBox(nullptr, std::format("find_ida_sig {} failed\n", szPattern).c_str(), "", 0);
-#endif
-
-		/// Byte sequence wasn't found
 		return {};
 	}
 
-	return 0x0;
+	/// The region where we will search for the byte sequence
+	const auto image_size = module_info.SizeOfImage;
+
+	/// Check if the image is faulty
+	if (!image_size)
+		return {};
+
+	/// Convert IDA-Style signature to a byte sequence
+	const auto pattern_bytes = pattern_to_byte(szPattern);
+
+	const auto image_bytes = reinterpret_cast<byte *>(hMod);
+
+	const auto signature_size = pattern_bytes.size();
+	const int *signature_bytes = pattern_bytes.data();
+
+	/// Now loop through all bytes and check if the byte sequence matches
+	for (auto i = 0ul; i < image_size - signature_size; ++i)
+	{
+		auto byte_sequence_found = true;
+
+		/// Go through all bytes from the signature and check if it matches
+		for (auto j = 0ul; j < signature_size; ++j)
+		{
+			if (image_bytes[i + j] != signature_bytes[j] /// Bytes don't match
+				&& signature_bytes[j] != -1)             /// Byte isn't a wildcard either, WHAT THE HECK
+			{
+				byte_sequence_found = false;
+				break;
+			}
+		}
+
+		/// All good, now return the right address
+		if (byte_sequence_found)
+			return { reinterpret_cast<std::uintptr_t>(&image_bytes[i]) };
+	}
+
+#if defined DEBUG_SIG
+	//MessageBox(nullptr, std::format("find_ida_sig {} failed\n", szPattern).c_str(), "", 0);
+#endif
+
+	/// Byte sequence wasn't found
+	return {};
 }
 
 using CreateInterfaceFn = void*(*)(const char* pName, int* pReturnCode);
