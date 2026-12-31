@@ -107,3 +107,7 @@ public:
 private:
 	IMDLCache *m_pCache;
 };
+
+// MDLCache lives in datacache.dll - engine.dll carries the version string but
+// does not expose it through its factory
+MAKE_INTERFACE_VERSION(IMDLCache, MDLCache, "datacache.dll", "MDLCache004");

@@ -453,6 +453,12 @@ public:
 	NETVAR(m_flTorsoScale, float, "CTFRagdoll", "m_flTorsoScale");
 	NETVAR(m_flHandScale, float, "CTFRagdoll", "m_flHandScale");
 
+	// the owning player as a serial-checked client handle - not in the netvar
+	// dump, but client.dll reads it as an EHANDLE at this exact offset in
+	// C_TFRagdoll::CreateTFRagdoll and its GetPlayer-style accessors, where it
+	// is already filled in by the time the ragdoll switches to its model
+	EHANDLE m_hPlayer() { return *reinterpret_cast<EHANDLE *>(reinterpret_cast<std::uintptr_t>(this) + 0x10A8); }
+
 	bool &m_bDissolving() {
 		static int nOffset = NetVars::GetNetVar("CTFRagdoll", "m_bFeignDeath") - 1;
 		return *reinterpret_cast<bool *>(reinterpret_cast<std::uintptr_t>(this) + nOffset);
