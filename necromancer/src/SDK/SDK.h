@@ -1,6 +1,8 @@
 #pragma once
 
 #include <algorithm>
+#include <atomic>
+#include <cwchar>
 #include <unordered_map>
 #include <vector>
 #include <random>
@@ -76,30 +78,74 @@ MAKE_SIGNATURE(RenderGlowEffects, "client.dll", "48 89 6C 24 ? 48 89 74 24 ? 57 
 
 namespace SDKUtils
 {
-	inline BOOL CALLBACK TeamFortressWindow(HWND hwnd, LPARAM lParam) // do not use me
+	// One pass over the top-level windows of this process, nothing here waits.
+	// Returns null while the game window does not exist yet (very early injection).
+	inline HWND FindTeamFortressWindow()
 	{
-		char windowTitle[1024];
-		GetWindowTextA(hwnd, windowTitle, sizeof(windowTitle));
-		if (std::string(windowTitle).find("Team Fortress 2 - ") == 0) // support both dx9 & vulkan
-			*reinterpret_cast<HWND*>(lParam) = hwnd;
+		HWND hwFound = nullptr;
 
-		return TRUE;
+		EnumWindows([](HWND hwnd, LPARAM lParam) -> BOOL
+		{
+			// any other process is not ours - skipped before anything is read
+			DWORD dwProcessId = 0;
+			GetWindowThreadProcessId(hwnd, &dwProcessId);
+			if (dwProcessId != GetCurrentProcessId())
+				return TRUE;
+
+			// class names are plain window data, reading one never sends a message
+			wchar_t wszClassName[64] = {};
+			GetClassNameW(hwnd, wszClassName, 64);
+
+			if (!std::wcscmp(wszClassName, L"Valve001"))
+			{
+				*reinterpret_cast<HWND *>(lParam) = hwnd;
+				return FALSE;
+			}
+
+			// fallback for a renamed class: the title. Never GetWindowText here -
+			// on a window of our own process it sends WM_GETTEXT to the thread
+			// owning the window and waits for it, which deadlocks as soon as that
+			// thread is inside this lookup itself. The timed send is a direct
+			// call on the owning thread and gives up everywhere else
+			wchar_t wszTitle[64] = {};
+			DWORD_PTR dwResult = 0;
+			if (SendMessageTimeoutW(hwnd, WM_GETTEXT, 64, reinterpret_cast<LPARAM>(wszTitle), SMTO_ABORTIFHUNG | SMTO_BLOCK, 20, &dwResult)
+				&& !std::wcsncmp(wszTitle, L"Team Fortress 2", 15))
+			{
+				*reinterpret_cast<HWND *>(lParam) = hwnd;
+				return FALSE;
+			}
+
+			return TRUE;
+		}, reinterpret_cast<LPARAM>(&hwFound));
+
+		return hwFound;
 	}
 
+	// The game's main window, or null until it exists. Must never wait: the
+	// previous version slept in a loop until a title starting with
+	// "Team Fortress 2 - " showed up, and the 2026-12-24 update renamed the
+	// window to a plain "Team Fortress 2" - so every caller spun forever, the
+	// first one being the frame hook on the game's main thread, which froze
+	// the game on injection without a single error.
 	inline HWND GetTeamFortressWindow()
 	{
-		static HWND hwWindow = nullptr;
-		while (!hwWindow)
+		static std::atomic<HWND> hwWindow = nullptr;
+		HWND hwCached = hwWindow.load(std::memory_order_acquire);
+
+		if (!hwCached || !IsWindow(hwCached))
 		{
-			EnumWindows(TeamFortressWindow, reinterpret_cast<LPARAM>(&hwWindow));
-			Sleep(100);
+			hwCached = FindTeamFortressWindow();
+			hwWindow.store(hwCached, std::memory_order_release);
 		}
-		return hwWindow;
+
+		return hwCached;
 	}
 
 	inline bool IsGameWindowInFocus()
 	{
-		return GetForegroundWindow() == SDKUtils::GetTeamFortressWindow();
+		const auto hwWindow = SDKUtils::GetTeamFortressWindow();
+		return hwWindow && GetForegroundWindow() == hwWindow;
 	}
 
 	inline int* RandomSeed()
